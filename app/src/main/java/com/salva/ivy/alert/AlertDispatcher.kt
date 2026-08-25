@@ -1,0 +1,129 @@
+package com.salva.ivy.alert
+
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import androidx.core.content.getSystemService
+import com.salva.ivy.data.db.WorkAlertEntity
+import com.salva.ivy.data.settings.IvySettings
+import com.salva.ivy.ui.MainActivity
+import com.salva.ivy.ui.WorkAlertActivity
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
+
+/**
+ * The three alert shapes the pipeline can choose between, driven by
+ * confidence tier + the user's MEDIUM-confidence setting.
+ */
+interface AlertDispatcher {
+    /** HIGH confidence: full-screen intent + repeating TTS/vibration via WorkAlertService. */
+    suspend fun dispatchFullAlert(alertId: Long, entity: WorkAlertEntity, settings: IvySettings)
+
+    /** MEDIUM confidence, "soft alert": one heads-up notification + a single spoken line, no repeat. */
+    suspend fun dispatchSoftAlert(alertId: Long, entity: WorkAlertEntity, settings: IvySettings)
+
+    /** MEDIUM confidence, "quiet": a normal-priority notification only, no sound override, no speech. */
+    suspend fun dispatchQuietNotification(alertId: Long, entity: WorkAlertEntity)
+}
+
+class DefaultAlertDispatcher(private val context: Context) : AlertDispatcher {
+
+    private val fireAndForgetScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+    override suspend fun dispatchFullAlert(alertId: Long, entity: WorkAlertEntity, settings: IvySettings) {
+        val serviceIntent = Intent(context, WorkAlertService::class.java).apply {
+            putExtra(WorkAlertService.EXTRA_ALERT_ID, alertId)
+        }
+        ContextCompat.startForegroundService(context, serviceIntent)
+    }
+
+    override suspend fun dispatchSoftAlert(alertId: Long, entity: WorkAlertEntity, settings: IvySettings) {
+        val notification = buildNotification(alertId, entity, full = false)
+        context.getSystemService<NotificationManager>()?.notify(alertId.toInt(), notification)
+        if (settings.voiceAlertsEnabled) {
+            fireAndForgetScope.launch {
+                val engine = TextToSpeechEngine(context)
+                engine.speakBlocking(spokenLine(entity, settings, repeatOverride = 1), settings.alertVolumePercent / 100f)
+                    .collect { }
+                engine.shutdown()
+            }
+        }
+    }
+
+    override suspend fun dispatchQuietNotification(alertId: Long, entity: WorkAlertEntity) {
+        val notification = NotificationCompat.Builder(context, NotificationChannels.QUIET_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle("Possible work message")
+            .setContentText(entity.spokenSummary)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setAutoCancel(true)
+            .build()
+        context.getSystemService<NotificationManager>()?.notify(alertId.toInt(), notification)
+    }
+
+    /** Package-visible so WorkAlertService can rebuild/refresh the same notification on each repeat. */
+    internal fun buildNotification(alertId: Long, entity: WorkAlertEntity, full: Boolean): android.app.Notification {
+        val openIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(MainActivity.EXTRA_OPEN_ALERT_ID, alertId)
+        }
+        val openPending = PendingIntent.getActivity(
+            context, alertId.toInt(), openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val ackIntent = Intent(context, WorkAlertService::class.java).apply {
+            action = WorkAlertService.ACTION_ACKNOWLEDGE
+            putExtra(WorkAlertService.EXTRA_ALERT_ID, alertId)
+        }
+        val ackPending = PendingIntent.getService(
+            context, alertId.toInt() + 1_000_000, ackIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val channel = if (full) NotificationChannels.WORK_ALERT_CHANNEL_ID else NotificationChannels.QUIET_CHANNEL_ID
+
+        val builder = NotificationCompat.Builder(context, channel)
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle("WORK")
+            .setContentText(entity.spokenSummary)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setContentIntent(openPending)
+            .addAction(0, "OPEN MESSAGE", openPending)
+            .addAction(0, "ACKNOWLEDGE", ackPending)
+            .setAutoCancel(false)
+            .setOngoing(full)
+
+        if (full) {
+            val fullScreenIntent = Intent(context, WorkAlertActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                putExtra(WorkAlertActivity.EXTRA_ALERT_ID, alertId)
+            }
+            val fullScreenPending = PendingIntent.getActivity(
+                context, alertId.toInt() + 2_000_000, fullScreenIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            builder.setFullScreenIntent(fullScreenPending, true)
+        }
+
+        return builder.build()
+    }
+
+    /** Package-visible so WorkAlertService can build the same spoken line on each repeat. */
+    internal fun spokenLine(entity: WorkAlertEntity, settings: IvySettings, repeatOverride: Int? = null): String {
+        val repeats = (repeatOverride ?: settings.workWordRepeatCount).coerceIn(1, 3)
+        val parts = mutableListOf<String>()
+        parts += List(repeats) { "WORK" }.joinToString(". ")
+        val details = mutableListOf<String>()
+        if (settings.includeSenderName) entity.senderDisplayName?.let { details += it }
+        if (settings.includeDescription) details += entity.spokenSummary
+        return (parts + details).joinToString(". ") + "."
+    }
+}

@@ -1,0 +1,6 @@
+<resources>
+    <style name="Theme.Ivy" parent="android:Theme.Material.NoActionBar">
+        <item name="android:statusBarColor">#14151A</item>
+        <item name="android:windowBackground">#14151A</item>
+    </style>
+</resources>
