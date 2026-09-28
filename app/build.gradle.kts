@@ -7,12 +7,12 @@ plugins {
 
 android {
     namespace = "com.salva.ivy"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.salva.ivy"
         minSdk = 26 // Android 8.0 — required for notification channels & modern SMS broadcast behavior
-        targetSdk = 35
+        targetSdk = 36
         versionCode = 1
         versionName = "1.0.0"
 
