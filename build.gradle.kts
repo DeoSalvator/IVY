@@ -1,4 +1,3 @@
-id="a44k2w"
 // Top-level build file. Individual module build files apply the plugins they need.
 plugins {
     id("com.android.application") version "8.6.0" apply false
@@ -8,5 +7,5 @@ plugins {
 }
 
 tasks.register("clean", Delete::class) {
-    delete(rootProject.buildDir)
+    delete(rootProject.layout.buildDirectory)
 }
