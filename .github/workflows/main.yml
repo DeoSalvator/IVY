@@ -6,6 +6,9 @@ on:
     branches:
       - main
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -38,3 +41,13 @@ jobs:
             app/build/outputs/apk/debug/app-debug.apk
             app/build/reports/tests/
           if-no-files-found: warn
+
+      - name: Publish APK to the apk-builds branch
+        if: github.ref == 'refs/heads/main'
+        run: |
+          mkdir -p /tmp/out && cp app/build/outputs/apk/debug/app-debug.apk /tmp/out/FOMO-unsigned-ci.apk
+          cd /tmp/out && git init -q && git checkout -q -b apk-builds
+          git config user.name "fomo-ci" && git config user.email "fomo-ci@users.noreply.github.com"
+          echo "${GITHUB_SHA}" > SOURCE_COMMIT
+          git add . && git commit -qm "APK from ${GITHUB_SHA}"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${GITHUB_REPOSITORY}.git" apk-builds
