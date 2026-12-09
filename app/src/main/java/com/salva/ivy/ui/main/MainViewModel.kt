@@ -20,6 +20,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
+data class Income(val expected: Double, val paid: Double, val hours: Double)
+
 data class Stats(val offers30d: Int, val accepted30d: Int, val scheduledUpcoming: Int, val cancelled30d: Int)
 
 class MainViewModel(private val app: IvyApplication) : ViewModel() {
@@ -61,6 +63,7 @@ class MainViewModel(private val app: IvyApplication) : ViewModel() {
     fun respond(alertId: Long, yes: Boolean) = viewModelScope.launch { ReplyActions.respond(app, alertId, yes) }
 
     fun setStatus(alertId: Long, status: String) = viewModelScope.launch {
+        if (status == WorkAlertEntity.Status.CANCELLED || status == WorkAlertEntity.Status.REPLIED_NO) com.salva.ivy.fomo.Reminders.cancelFor(app, alertId)
         db.workAlertDao().setStatus(alertId, status)
         db.workAlertDao().acknowledge(alertId, System.currentTimeMillis())
         androidx.core.app.NotificationManagerCompat.from(app).cancel(alertId.toInt())
@@ -79,6 +82,53 @@ class MainViewModel(private val app: IvyApplication) : ViewModel() {
     }
 
     fun removeContact(id: Long) = viewModelScope.launch { db.watchedDao().delete(id) }
+
+    fun updateContact(c: WatchedContactEntity) = viewModelScope.launch { db.watchedDao().update(c) }
+
+    fun observeShift(id: Long) = db.workAlertDao().observeById(id)
+
+    fun historyFor(c: WatchedContactEntity) = db.workAlertDao().observeFrom(c.id, "contact:${c.id}")
+
+    fun setPaid(id: Long, paid: Boolean) = viewModelScope.launch { db.workAlertDao().setPaid(id, paid); com.salva.ivy.fomo.FomoWidget.update(app) }
+
+    fun setRate(id: Long, rate: Double?) = viewModelScope.launch { db.workAlertDao().setRate(id, rate) }
+
+    fun respondCustom(id: Long, text: String) = viewModelScope.launch {
+        ReplyActions.respondWith(app, id, text, WorkAlertEntity.Status.REPLIED_CUSTOM)
+    }
+
+    fun confirm(id: Long) = viewModelScope.launch {
+        db.workAlertDao().confirm(id, System.currentTimeMillis())
+        db.workAlertDao().getById(id)?.let { com.salva.ivy.fomo.Reminders.shift(app, it, settings.value.reminderLeadMinutes) }
+        com.salva.ivy.fomo.FomoWidget.update(app)
+    }
+
+    fun addToCalendar(id: Long) = viewModelScope.launch {
+        val a = db.workAlertDao().getById(id) ?: return@launch
+        val s = a.startMillis ?: return@launch; val e = a.endMillis ?: return@launch
+        val title = "Work: " + listOfNotNull(a.role, a.venue?.let { "at $it" }).joinToString(" ").ifBlank { "shift" } + (a.client?.let { " ($it)" } ?: "")
+        if (com.salva.ivy.fomo.CalendarWriter.add(app, title, s, e, a.venue, a.messageText ?: "")) db.workAlertDao().markCalendarAdded(id)
+        else app.startActivity(com.salva.ivy.fomo.CalendarWriter.insertIntent(title, s, e, a.venue, a.messageText ?: ""))
+    }
+
+    /** Hourly rate for a shift: its own, else its person's, else the default (0 = untracked). */
+    fun rateFor(a: WorkAlertEntity, contacts: List<WatchedContactEntity>, s: IvySettings): Double =
+        a.rate ?: contacts.firstOrNull { it.id == a.contactId }?.rate ?: s.defaultRate.toDouble()
+
+    fun payFor(a: WorkAlertEntity, contacts: List<WatchedContactEntity>, s: IvySettings): Double? =
+        a.hours?.let { h -> rateFor(a, contacts, s).takeIf { it > 0 }?.let { it * h } }
+
+    /** Confirmed shifts that start this calendar month. */
+    fun income(offers: List<WorkAlertEntity>, contacts: List<WatchedContactEntity>, s: IvySettings): Income {
+        val c = java.util.Calendar.getInstance().apply { set(java.util.Calendar.DAY_OF_MONTH, 1); set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0) }
+        val from = c.timeInMillis; c.add(java.util.Calendar.MONTH, 1); val to = c.timeInMillis
+        val month = offers.filter { it.status == WorkAlertEntity.Status.SCHEDULED && (it.startMillis ?: 0) in from until to }
+        return Income(
+            expected = month.sumOf { payFor(it, contacts, s) ?: 0.0 },
+            paid = month.filter { it.paid }.sumOf { payFor(it, contacts, s) ?: 0.0 },
+            hours = month.sumOf { it.hours ?: 0.0 }
+        )
+    }
 
     /** Simulates a plain work alert end to end (volume, speech, vibration, lock screen, DND). */
     fun triggerTestAlert() = viewModelScope.launch {

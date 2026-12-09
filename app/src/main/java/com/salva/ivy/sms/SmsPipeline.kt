@@ -134,16 +134,21 @@ class SmsPipeline(
                     spokenSummary = spokenOffer(first, shift, body), status = WorkAlertEntity.Status.OFFERED
                 )
                 val id = dao.insert(entity); if (id <= 0) return
-                alertDispatcher.dispatchFullAlert(id, entity, settings)
+                if (contact.priority == 2) alertDispatcher.dispatchSoftAlert(id, entity, settings) else alertDispatcher.dispatchFullAlert(id, entity, settings)
+                val conflict = com.salva.ivy.fomo.Conflicts.describe(context, entity.copy(id = id))?.second
                 if (settings.emailCopies) EmailRelay.send(context, "shift offer",
-                    (if (shift.urgent) "URGENT shift offer: " else "Shift offer: ") + summary, name, body,
+                    (if (shift.urgent) "URGENT shift offer: " else "Shift offer: ") + summary, name,
+                    body + (conflict?.let { "\n\nCalendar: $it" } ?: ""),
                     listOfNotNull(shift.date, shift.time).joinToString(" · ").ifBlank { null }, entity.location)
+                com.salva.ivy.fomo.FomoWidget.update(context)
             }
             ShiftParser.Kind.CANCELLED -> {
                 val offer = dao.openOfferFrom(address, ts - 48L * 3600 * 1000)
                 if (offer != null) {
                     if (!offer.acknowledged) alertDispatcher.stopFullAlert(offer.id)
                     dao.setStatus(offer.id, WorkAlertEntity.Status.CANCELLED)
+                    com.salva.ivy.fomo.Reminders.cancelFor(context, offer.id)
+                    com.salva.ivy.fomo.FomoWidget.update(context)
                 }
                 val what = offer?.let { listOfNotNull(it.date, it.time).joinToString(" · ") }.orEmpty()
                 dao.insert(base.copy(status = WorkAlertEntity.Status.TEXT, spokenSummary = "$first withdrew" + (if (what.isNotBlank()) " $what" else ""), acknowledged = true))
@@ -152,16 +157,43 @@ class SmsPipeline(
             }
             ShiftParser.Kind.CONFIRMED -> {
                 val offer = dao.offerToConfirm(address, ts - 7L * 24 * 3600 * 1000)
-                if (offer != null) dao.setStatus(offer.id, WorkAlertEntity.Status.SCHEDULED)
+                if (offer != null) {
+                    dao.confirm(offer.id, ts)
+                    com.salva.ivy.fomo.Reminders.cancelFor(context, offer.id)
+                    com.salva.ivy.fomo.Reminders.shift(context, offer, settings.reminderLeadMinutes)
+                }
                 val start = offer?.startMillis; val end = offer?.endMillis
                 val title = "Work: " + listOfNotNull(offer?.role, offer?.venue?.let { "at $it" }).joinToString(" ").ifBlank { "shift for $first" } + (offer?.client?.let { " ($it)" } ?: "")
                 var added = false
-                if (start != null && end != null) added = CalendarWriter.add(context, title, start, end, offer?.venue, "Booked by $name.\n\"${offer?.messageText ?: ""}\"")
+                if (start != null && end != null && offer?.calendarAdded != true) added = CalendarWriter.add(context, title, start, end, offer?.venue, "Booked by $name.\n\"${offer?.messageText ?: ""}\"")
+                if (added && offer != null) dao.markCalendarAdded(offer.id)
+                com.salva.ivy.fomo.FomoWidget.update(context)
                 val what = offer?.let { listOfNotNull(it.date, it.time).joinToString(" · ") }.orEmpty()
                 dao.insert(base.copy(status = WorkAlertEntity.Status.TEXT, spokenSummary = "$first confirmed" + (if (what.isNotBlank()) " $what" else ""), acknowledged = true))
                 val line = "$first confirmed" + (if (what.isNotBlank()) " $what" else "") + if (added) " · added to calendar" else ""
                 notifyInfo(line, body, ts, calendar = if (!added && start != null && end != null) CalendarWriter.insertIntent(title, start, end, offer?.venue, "Booked by $name") else null)
                 if (settings.emailCopies) EmailRelay.send(context, "scheduled", "Scheduled: " + (what.ifBlank { "shift with $first" }), name, body, what.ifBlank { null }, offer?.venue)
+            }
+            ShiftParser.Kind.CHANGED -> {
+                val offer = dao.latestLiveOfferFrom(address, ts - 14L * 24 * 3600 * 1000)
+                // A change often gives only new times; keep the original date in that case.
+                val merged = if (offer != null && shift.date == null && offer.date != null) ShiftParser.parse("${offer.date} ${shift.time ?: ""}") else shift
+                if (offer != null && (merged.startMillis != null || merged.time != null)) {
+                    dao.reschedule(offer.id, merged.startMillis ?: offer.startMillis, merged.endMillis ?: offer.endMillis, merged.date ?: offer.date, merged.time ?: offer.time)
+                    dao.getById(offer.id)?.let { updated ->
+                        if (updated.status == WorkAlertEntity.Status.SCHEDULED) {
+                            com.salva.ivy.fomo.Reminders.cancelFor(context, offer.id)
+                            com.salva.ivy.fomo.Reminders.shift(context, updated, settings.reminderLeadMinutes)
+                        }
+                    }
+                }
+                val what = listOfNotNull(merged.date, merged.time).joinToString(" · ")
+                val entity = base.copy(status = WorkAlertEntity.Status.TEXT, spokenSummary = "$first changed the time" + (if (what.isNotBlank()) " to $what" else ""))
+                val id = dao.insert(entity); if (id <= 0) return
+                alertDispatcher.dispatchSoftAlert(id, entity, settings)
+                notifyInfo("Time change from $first" + (if (what.isNotBlank()) ": $what" else ""), body + if (offer?.calendarAdded == true) "\nUpdate the calendar entry too." else "", ts)
+                if (settings.emailCopies) EmailRelay.send(context, "time change", "Time change from $first" + (if (what.isNotBlank()) ": $what" else ""), name, body, what.ifBlank { null }, offer?.venue)
+                com.salva.ivy.fomo.FomoWidget.update(context)
             }
             ShiftParser.Kind.OTHER -> {
                 // Any other text from a watched person still gets noticed — one heads-up and one spoken line.

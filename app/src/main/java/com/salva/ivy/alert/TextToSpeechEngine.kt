@@ -20,7 +20,13 @@ class TextToSpeechEngine(context: Context) {
     init {
         tts = TextToSpeech(appContext) { status ->
             ready = status == TextToSpeech.SUCCESS
-            if (ready) tts?.language = Locale.US
+            if (ready) {
+                tts?.language = Locale.US
+                // Speak on the alarm stream so the alert is heard even with the ringer on silent.
+                tts?.setAudioAttributes(android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_ALARM)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build())
+            }
         }
     }
 

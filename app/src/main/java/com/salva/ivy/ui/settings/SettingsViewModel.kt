@@ -37,6 +37,11 @@ class SettingsViewModel(private val repo: SettingsRepository) : ViewModel() {
     fun setEmailCopies(v: Boolean) = viewModelScope.launch { repo.setEmailCopies(v) }
     fun setReplyYes(v: String) = viewModelScope.launch { repo.setReplyYes(v) }
     fun setReplyNo(v: String) = viewModelScope.launch { repo.setReplyNo(v) }
+    fun setPrivacyMode(v: Boolean) = viewModelScope.launch { repo.setPrivacyMode(v) }
+    fun setFollowUpHours(v: Int) = viewModelScope.launch { repo.setFollowUpHours(v) }
+    fun setReminderLeadMinutes(v: Int) = viewModelScope.launch { repo.setReminderLeadMinutes(v) }
+    fun setDefaultRate(v: Float) = viewModelScope.launch { repo.setDefaultRate(v) }
+    fun setPersistentMinutes(v: Int) = viewModelScope.launch { repo.setPersistentMinutes(v) }
 }
 
 class SettingsViewModelFactory(private val repo: SettingsRepository) : ViewModelProvider.Factory {

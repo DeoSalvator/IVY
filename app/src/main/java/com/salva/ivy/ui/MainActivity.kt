@@ -11,7 +11,15 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import com.salva.ivy.ui.settings.HealthScreen
+import com.salva.ivy.ui.shifts.ShiftDetailScreen
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -35,7 +43,10 @@ import com.salva.ivy.ui.theme.*
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
-private enum class Tab(val label: String, val glyph: String) { HOME("Home", "◉"), SHIFTS("Shifts", "▦"), PEOPLE("People", "☺"), SETTINGS("Settings", "⚙") }
+private enum class Tab(val label: String, val icon: androidx.compose.ui.graphics.vector.ImageVector) {
+    HOME("Home", androidx.compose.material.icons.Icons.Default.Home), SHIFTS("Shifts", androidx.compose.material.icons.Icons.Default.DateRange),
+    PEOPLE("People", androidx.compose.material.icons.Icons.Default.Person), SETTINGS("Settings", androidx.compose.material.icons.Icons.Default.Settings)
+}
 
 class MainActivity : ComponentActivity() {
 
@@ -50,6 +61,8 @@ class MainActivity : ComponentActivity() {
                 val settingsVm: SettingsViewModel = androidx.lifecycle.viewmodel.compose.viewModel(factory = SettingsViewModelFactory(app.settingsRepository))
                 var tab by rememberSaveable { mutableStateOf(Tab.HOME) }
                 var askListener by remember { mutableStateOf(false) }
+                var showHealth by rememberSaveable { mutableStateOf(false) }
+                var openShift by rememberSaveable { mutableStateOf(intent.getLongExtra(EXTRA_OPEN_ALERT_ID, -1L).takeIf { it >= 0 }) }
 
                 // First launch: straight into the app; Android's own permission prompts appear on top, then one
                 // explanation for chat access (a system setting, so it can't be a prompt).
@@ -72,46 +85,50 @@ class MainActivity : ComponentActivity() {
 
                 Scaffold(
                     containerColor = FomoBg,
-                    topBar = {
-                        if (tab == Tab.HOME) Row(Modifier.statusBarsPadding().padding(horizontal = 20.dp, vertical = 14.dp)) {
-                            Text("FOMO", fontWeight = FontWeight.Black, fontSize = 30.sp, letterSpacing = (-0.5).sp)
-                            Text(".", fontWeight = FontWeight.Black, fontSize = 30.sp, color = IvyWorkRed)
-                        } else Spacer(Modifier.statusBarsPadding())
-                    },
+                    contentWindowInsets = WindowInsets(0, 0, 0, 0),
                     bottomBar = {
-                        NavigationBar(containerColor = FomoCard, tonalElevation = 0.dp) {
+                        if (!showHealth && openShift == null) Row(
+                            Modifier.fillMaxWidth().background(FomoBg).navigationBarsPadding().padding(horizontal = 14.dp, vertical = 10.dp)
+                                .clip(androidx.compose.foundation.shape.RoundedCornerShape(26.dp)).background(FomoCard)
+                                .border(1.dp, FomoLine, androidx.compose.foundation.shape.RoundedCornerShape(26.dp)).padding(6.dp)
+                        ) {
                             Tab.entries.forEach { t ->
-                                NavigationBarItem(
-                                    selected = tab == t, onClick = { tab = t },
-                                    icon = { Text(t.glyph, fontSize = 20.sp) },
-                                    label = { Text(t.label, fontWeight = if (tab == t) FontWeight.Bold else FontWeight.Normal) },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = IvyWorkRed, selectedTextColor = IvyPaper, indicatorColor = IvyWorkRed.copy(alpha = 0.16f),
-                                        unselectedIconColor = FomoMuted, unselectedTextColor = FomoMuted
-                                    )
-                                )
+                                val sel = tab == t
+                                Column(
+                                    Modifier.weight(1f).clip(androidx.compose.foundation.shape.RoundedCornerShape(20.dp)).background(if (sel) FomoYellow else FomoCard)
+                                        .clickable { tab = t }.padding(vertical = 9.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Icon(t.icon, t.label, tint = if (sel) OnYellow else IvyPaper, modifier = Modifier.size(24.dp))
+                                    Text(t.label, fontSize = 13.sp, fontWeight = if (sel) FontWeight.Black else FontWeight.Medium, color = if (sel) OnYellow else IvyPaper)
+                                }
                             }
                         }
                     }
                 ) { pad ->
                     Box(Modifier.padding(pad)) {
-                        when (tab) {
-                            Tab.HOME -> HomeScreen(vm, onOpenShifts = { tab = Tab.SHIFTS }, onOpenPeople = { tab = Tab.PEOPLE })
-                            Tab.SHIFTS -> ShiftsScreen(vm)
-                            Tab.PEOPLE -> PeopleScreen(vm)
-                            Tab.SETTINGS -> SettingsScreen(settingsVm, vm)
+                        val shiftId = openShift
+                        when {
+                            showHealth -> { BackHandler { showHealth = false }; HealthScreen(vm) { showHealth = false } }
+                            shiftId != null -> { BackHandler { openShift = null }; ShiftDetailScreen(vm, shiftId) { openShift = null } }
+                            else -> when (tab) {
+                                Tab.HOME -> HomeScreen(vm, onOpenShifts = { tab = Tab.SHIFTS }, onOpenPeople = { tab = Tab.PEOPLE }, onOpenHealth = { showHealth = true }, onOpenShift = { openShift = it })
+                                Tab.SHIFTS -> ShiftsScreen(vm) { openShift = it }
+                                Tab.PEOPLE -> PeopleScreen(vm)
+                                Tab.SETTINGS -> SettingsScreen(settingsVm, vm) { showHealth = true }
+                            }
                         }
                     }
                 }
 
                 if (askListener) AlertDialog(
                     onDismissRequest = { askListener = false }, containerColor = FomoCardHi,
-                    title = { Text("One more: chat access", fontWeight = FontWeight.Bold) },
-                    text = { Text("Shawn's texts are RCS chats. FOMO reads them from Messages' notifications and answers inside the same chat. On the next screen, switch FOMO on.\n\nIf Android says it's restricted: Settings → Apps → FOMO → ⋮ → Allow restricted settings, then try again.") },
+                    title = { Text("One more: chat access", fontWeight = FontWeight.Black) },
+                    text = { Text("Shawn's texts are RCS chats. FoMo\\ reads them from Messages' notifications and answers inside the same chat. On the next screen, switch FoMo\\ on.\n\nIf Android says it's restricted: Settings → Apps → FoMo\\ → ⋮ → Allow restricted settings, then try again.") },
                     confirmButton = { TextButton(onClick = {
                         askListener = false
                         startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-                    }) { Text("Open", color = IvyWorkRed) } },
+                    }) { Text("Open", color = FomoYellow, fontWeight = FontWeight.Black) } },
                     dismissButton = { TextButton(onClick = { askListener = false }) { Text("Later") } }
                 )
             }

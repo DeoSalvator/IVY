@@ -18,6 +18,13 @@ import kotlinx.coroutines.launch
  */
 class MessagesListener : NotificationListenerService() {
 
+    override fun onListenerConnected() { connected = true }
+    override fun onListenerDisconnected() {
+        connected = false
+        // Ask Android to bring us back (it can unbind after updates or low memory).
+        try { requestRebind(ComponentName(this, MessagesListener::class.java)) } catch (_: Exception) { }
+    }
+
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         if (sbn.packageName !in MESSAGING_APPS) return
         val n = sbn.notification ?: return
@@ -48,13 +55,15 @@ class MessagesListener : NotificationListenerService() {
 
     companion object {
         private const val TAG = "FOMO/Listener"
+        @Volatile var connected = false
         val MESSAGING_APPS = setOf(
             "com.google.android.apps.messaging", // Google Messages (SMS + RCS)
             "com.samsung.android.messaging",
             "com.android.mms",
             "com.whatsapp", "com.whatsapp.w4b",
             "org.thoughtcrime.securesms", // Signal
-            "com.facebook.orca" // Messenger
+            "com.facebook.orca", // Messenger
+            "com.microsoft.teams", "org.telegram.messenger", "com.instagram.android"
         )
 
         fun isEnabled(context: Context): Boolean {

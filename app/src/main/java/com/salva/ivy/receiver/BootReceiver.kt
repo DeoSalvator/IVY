@@ -15,7 +15,10 @@ import com.salva.ivy.alert.NotificationChannels
  */
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
+        if (intent.action != Intent.ACTION_BOOT_COMPLETED && intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
         NotificationChannels.ensureCreated(context)
+        // Recover monitoring after a restart.
+        try { android.service.notification.NotificationListenerService.requestRebind(android.content.ComponentName(context, com.salva.ivy.fomo.MessagesListener::class.java)) } catch (_: Exception) { }
+        com.salva.ivy.fomo.FomoWidget.update(context)
     }
 }

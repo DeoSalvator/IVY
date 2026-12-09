@@ -103,12 +103,15 @@ class DefaultAlertDispatcher(private val context: Context) : AlertDispatcher {
 
         val builder = NotificationCompat.Builder(context, channel)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentTitle(if (entity.type == com.salva.ivy.classifier.WorkType.SHIFT_OFFER) "SHIFT OFFER · ${entity.senderDisplayName ?: entity.senderAddress}" else "WORK")
+            .setContentTitle(if (entity.type == com.salva.ivy.classifier.WorkType.SHIFT_OFFER) "New work opportunity · ${entity.senderDisplayName ?: entity.senderAddress}" else "WORK")
             .setContentText(entity.spokenSummary)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setContentIntent(openPending)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(entity.spokenSummary))
+            .setStyle(NotificationCompat.BigTextStyle().bigText(listOfNotNull(entity.spokenSummary, entity.messageText?.let { "“$it”" }).joinToString("\n")))
+            .setVisibility(if (com.salva.ivy.IvyApplication.privacy) NotificationCompat.VISIBILITY_PRIVATE else NotificationCompat.VISIBILITY_PUBLIC)
+            .setPublicVersion(NotificationCompat.Builder(context, channel).setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setContentTitle("New work opportunity").setContentText("Unlock to see details").build())
             .setAutoCancel(false)
             .setOngoing(full)
 
@@ -118,9 +121,17 @@ class DefaultAlertDispatcher(private val context: Context) : AlertDispatcher {
                 Intent(context, com.salva.ivy.fomo.ReplyReceiver::class.java).setAction(action).putExtra(com.salva.ivy.fomo.ReplyReceiver.EXTRA_ALERT_ID, alertId),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
+            val customPi = PendingIntent.getBroadcast(
+                context, alertId.toInt() + 5_000_000,
+                Intent(context, com.salva.ivy.fomo.ReplyReceiver::class.java).setAction(com.salva.ivy.fomo.ReplyReceiver.ACTION_CUSTOM).putExtra(com.salva.ivy.fomo.ReplyReceiver.EXTRA_ALERT_ID, alertId),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
+            )
+            val custom = NotificationCompat.Action.Builder(0, "REPLY…", customPi)
+                .addRemoteInput(androidx.core.app.RemoteInput.Builder(com.salva.ivy.fomo.ReplyReceiver.KEY_TEXT).setLabel("Reply to ${entity.senderDisplayName?.substringBefore(' ') ?: "them"}").build())
+                .setAllowGeneratedReplies(false).build()
             builder.addAction(0, "I'M AVAILABLE", reply(com.salva.ivy.fomo.ReplyReceiver.ACTION_YES, 3_000_000))
                 .addAction(0, "CAN'T", reply(com.salva.ivy.fomo.ReplyReceiver.ACTION_NO, 4_000_000))
-                .addAction(0, "SILENCE", ackPending)
+                .addAction(custom)
         } else {
             builder.addAction(0, "OPEN", openPending).addAction(0, "SILENCE", ackPending)
         }
@@ -142,12 +153,19 @@ class DefaultAlertDispatcher(private val context: Context) : AlertDispatcher {
 
     /** Package-visible so WorkAlertService can build the same spoken line on each repeat. */
     internal fun spokenLine(entity: WorkAlertEntity, settings: IvySettings, repeatOverride: Int? = null): String {
+        if (entity.contactId != null) {
+            val who = entity.senderDisplayName?.substringBefore(' ') ?: "your contact"
+            if (settings.privacyMode) return "New work opportunity from $who."
+            return if (entity.type == com.salva.ivy.classifier.WorkType.SHIFT_OFFER) "New work opportunity. ${entity.spokenSummary}." else "${entity.spokenSummary}."
+        }
+        if (settings.privacyMode) return "New work message."
         val repeats = (repeatOverride ?: settings.workWordRepeatCount).coerceIn(1, 3)
         val parts = mutableListOf<String>()
         parts += List(repeats) { "WORK" }.joinToString(". ")
         val details = mutableListOf<String>()
-        if (settings.includeSenderName && entity.contactId == null) entity.senderDisplayName?.let { details += it }
+        if (settings.includeSenderName) entity.senderDisplayName?.let { details += it }
         if (settings.includeDescription) details += entity.spokenSummary
         return (parts + details).joinToString(". ") + "."
     }
+
 }

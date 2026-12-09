@@ -1,3 +1,4 @@
 <resources>
-    <string name="app_name">FOMO</string>
+    <string name="app_name">FoMo\\</string>
+    <string name="widget_desc">Monitoring status, pending offers and your next shift</string>
 </resources>

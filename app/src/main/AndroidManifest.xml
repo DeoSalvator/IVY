@@ -88,12 +88,21 @@
 
         <receiver android:name=".fomo.ReplyReceiver" android:exported="false" />
 
+        <!-- Home-screen widget: monitoring status + next shift -->
+        <receiver android:name=".fomo.FomoWidgetProvider" android:exported="true" android:label="FoMo\\ next shift">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/fomo_widget" />
+        </receiver>
+
         <receiver
             android:name=".receiver.BootReceiver"
             android:exported="true"
             android:permission="android.permission.RECEIVE_BOOT_COMPLETED">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
 

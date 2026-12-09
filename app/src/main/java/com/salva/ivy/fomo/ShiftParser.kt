@@ -13,7 +13,7 @@ import java.util.Locale
  */
 object ShiftParser {
 
-    enum class Kind { OFFER, CONFIRMED, CANCELLED, OTHER }
+    enum class Kind { OFFER, CONFIRMED, CANCELLED, CHANGED, OTHER }
 
     data class Shift(
         val kind: Kind,
@@ -39,6 +39,7 @@ object ShiftParser {
     private val OFFER = Regex("""\b(are|r)\s+(you|u)\s+(available|avail|free|around|good)\b|\bcan\s+(you|u)\s+(work|do|cover|make)\b|\b(need|looking for)\s+(an?\s+)?(av|a/v|tech|hand|someone|help)\b|\bavailable\s+(for|on|to)\b|\binterested\b""", RegexOption.IGNORE_CASE)
     private val CANCEL = Regex("""\b(disregard|never\s*mind|nvm|cancel+(ed)?|no longer (needed|need)|been filled|filled|not needed|scratch that)\b""", RegexOption.IGNORE_CASE)
     private val CONFIRM = Regex("""\b(scheduled|confirmed|booked|locked in|you'?re (on|set|booked|confirmed)|see you (then|there|tomorrow))\b""", RegexOption.IGNORE_CASE)
+    private val CHANGE = Regex("""\b(time change|changed?|moved?|push(ed)? (back|up)|now (at|from|starts?|is)|instead|call time|starts? at|start(ing)? at|updated? (time|call)|new (time|call))\b""", RegexOption.IGNORE_CASE)
     private val MONTHS = listOf("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
     private val DATE = Regex("""\b(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(st|nd|rd|th)?\b""", RegexOption.IGNORE_CASE)
     private val DATE_NUM = Regex("""\b(\d{1,2})/(\d{1,2})(/\d{2,4})?\b""")
@@ -53,6 +54,7 @@ object ShiftParser {
         val kind = when {
             CANCEL.containsMatchIn(t) -> Kind.CANCELLED
             OFFER.containsMatchIn(t) -> Kind.OFFER
+            CHANGE.containsMatchIn(t) && (RANGE.containsMatchIn(t) || Regex("""\b\d{1,2}(:\d{2})?\s*(a|p|am|pm)\b""", RegexOption.IGNORE_CASE).containsMatchIn(t)) -> Kind.CHANGED
             CONFIRM.containsMatchIn(t) -> Kind.CONFIRMED
             else -> Kind.OTHER
         }

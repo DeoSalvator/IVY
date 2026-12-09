@@ -23,6 +23,11 @@ import kotlinx.coroutines.launch
  */
 class IvyApplication : Application() {
 
+    companion object {
+        /** Cached privacy-mode flag for code that builds notifications synchronously. */
+        @Volatile var privacy: Boolean = false
+    }
+
     val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     val settingsRepository: SettingsRepository by lazy { SettingsRepository(this) }
@@ -45,6 +50,7 @@ class IvyApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         NotificationChannels.ensureCreated(this)
+        applicationScope.launch { settingsRepository.settingsFlow.collect { privacy = it.privacyMode } }
         // v2: people to watch moved from a typed list in Settings to the People tab.
         applicationScope.launch {
             val dao = com.salva.ivy.data.db.AppDatabase.get(this@IvyApplication).watchedDao()

@@ -29,20 +29,24 @@ private val LightColors = lightColorScheme(
     onSurface = IvyInk
 )
 
-val FomoBg = Color(0xFF0C0D11)
-val FomoCard = Color(0xFF16181F)
-val FomoCardHi = Color(0xFF1E212A)
-val FomoLine = Color(0xFF2A2D38)
-val FomoMuted = Color(0xFF9097A6)
-val FomoGreen = Color(0xFF2FBF71)
-val FomoAmber = Color(0xFFF2A33A)
-val FomoBlue = Color(0xFF5B8CFF)
+val FomoBg = Color(0xFF151619)
+val FomoCard = Color(0xFF232429)
+val FomoCardHi = Color(0xFF2C2D33)
+val FomoLine = Color(0xFF393B43)
+val FomoMuted = Color(0xFF9A9DA6)
+val FomoGreen = Color(0xFF3CCB7F)
+val FomoAmber = Color(0xFFFF9F1C)
+val FomoBlue = Color(0xFF6EA8FF)
+/** Brand yellow from the FoMo\ mockups. */
+val FomoYellow = Color(0xFFFFD21F)
+val FomoYellowDeep = Color(0xFFF5B400)
+val OnYellow = Color(0xFF17181B)
 
 private val DarkColors = darkColorScheme(
-    primary = IvyWorkRed,
-    onPrimary = Color.White,
-    secondary = IvyWorkRed,
-    onSecondary = Color.White,
+    primary = FomoYellow,
+    onPrimary = OnYellow,
+    secondary = FomoYellow,
+    onSecondary = OnYellow,
     background = FomoBg,
     surface = FomoBg,
     surfaceVariant = FomoCard,
@@ -56,8 +60,8 @@ private val DarkColors = darkColorScheme(
     onSurfaceVariant = FomoMuted,
     outline = FomoLine,
     outlineVariant = FomoLine,
-    secondaryContainer = Color(0xFF3A1218),
-    onSecondaryContainer = Color(0xFFFFB3BC)
+    secondaryContainer = Color(0xFF4A3D07),
+    onSecondaryContainer = FomoYellow
 )
 
 @Composable

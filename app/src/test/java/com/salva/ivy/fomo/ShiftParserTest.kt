@@ -57,4 +57,13 @@ class ShiftParserTest {
         "Dec 10 · 9a–2p · av tech at Loews (Encore)",
         ShiftParser.parse("are you available Dec 10, 9a-2p av tech at Loews for Encore?", now()).summary()
     )
+
+    @Test fun timeChangeIsDetected() {
+        val s = ShiftParser.parse("time change: Dec 10 now 10a-3p at Loews", now())
+        assertEquals(ShiftParser.Kind.CHANGED, s.kind)
+        assertEquals("10a–3p", s.time)
+    }
+
+    @Test fun offerStillWinsOverChangeWords() =
+        assertEquals(ShiftParser.Kind.OFFER, ShiftParser.parse("are you available Dec 12 9a-2p, call time moved", now()).kind)
 }

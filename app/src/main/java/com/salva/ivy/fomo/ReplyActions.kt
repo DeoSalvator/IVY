@@ -25,16 +25,23 @@ object ReplyActions {
     enum class Outcome { SENT, OPENED_MESSAGES, FAILED }
 
     suspend fun respond(context: Context, alertId: Long, yes: Boolean): Outcome {
+        val settings = (context.applicationContext as IvyApplication).settingsRepository.settingsFlow.first()
+        return respondWith(context, alertId, if (yes) settings.replyYes else settings.replyNo,
+            if (yes) WorkAlertEntity.Status.REPLIED_YES else WorkAlertEntity.Status.REPLIED_NO)
+    }
+
+    /** Sends [text] and records the offer as [status] (REPLIED_YES / REPLIED_NO / REPLIED_CUSTOM). */
+    suspend fun respondWith(context: Context, alertId: Long, text: String, status: String): Outcome {
         val app = context.applicationContext as IvyApplication
         val db = AppDatabase.get(context)
         val alert = db.workAlertDao().getById(alertId) ?: return Outcome.FAILED
         val settings = app.settingsRepository.settingsFlow.first()
-        val text = if (yes) settings.replyYes else settings.replyNo
+        val yes = status != WorkAlertEntity.Status.REPLIED_NO
         val contact = alert.contactId?.let { id -> db.watchedDao().all().firstOrNull { it.id == id } }
 
         if (alert.messageText?.startsWith("TEST ") == true) {
             // Test offers never reach the real person.
-            db.workAlertDao().setReply(alertId, if (yes) WorkAlertEntity.Status.REPLIED_YES else WorkAlertEntity.Status.REPLIED_NO, text, System.currentTimeMillis())
+            db.workAlertDao().setReply(alertId, status, text, System.currentTimeMillis())
             androidx.core.app.NotificationManagerCompat.from(context).cancel(alertId.toInt())
             withContext(Dispatchers.Main) { Toast.makeText(context, "Test offer — nothing was sent", Toast.LENGTH_SHORT).show() }
             return Outcome.SENT
@@ -56,7 +63,9 @@ object ReplyActions {
             }
         }
         if (outcome != Outcome.FAILED) {
-            db.workAlertDao().setReply(alertId, if (yes) WorkAlertEntity.Status.REPLIED_YES else WorkAlertEntity.Status.REPLIED_NO, text, System.currentTimeMillis())
+            db.workAlertDao().setReply(alertId, status, text, System.currentTimeMillis())
+            if (yes && alert.type == com.salva.ivy.classifier.WorkType.SHIFT_OFFER) Reminders.followUp(context, alertId, settings.followUpHours)
+            FomoWidget.update(context)
         }
         db.workAlertDao().acknowledge(alertId, System.currentTimeMillis()) // the ringing loop checks this and stops
         try {
@@ -82,17 +91,23 @@ object ReplyActions {
 class ReplyReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val id = intent.getLongExtra(EXTRA_ALERT_ID, -1L); if (id < 0) return
-        val yes = intent.action == ACTION_YES
+        val custom = if (intent.action == ACTION_CUSTOM) android.app.RemoteInput.getResultsFromIntent(intent)?.getCharSequence(KEY_TEXT)?.toString()?.trim() else null
+        if (intent.action == ACTION_CUSTOM && custom.isNullOrEmpty()) return
         val pending = goAsync()
         val app = context.applicationContext as IvyApplication
         app.applicationScope.launch {
-            try { ReplyActions.respond(context, id, yes) } finally { pending.finish() }
+            try {
+                if (custom != null) ReplyActions.respondWith(context, id, custom, WorkAlertEntity.Status.REPLIED_CUSTOM)
+                else ReplyActions.respond(context, id, intent.action == ACTION_YES)
+            } finally { pending.finish() }
         }
     }
 
     companion object {
         const val ACTION_YES = "com.salva.fomo.action.REPLY_YES"
         const val ACTION_NO = "com.salva.fomo.action.REPLY_NO"
+        const val ACTION_CUSTOM = "com.salva.fomo.action.REPLY_CUSTOM"
+        const val KEY_TEXT = "reply_text"
         const val EXTRA_ALERT_ID = "alert_id"
     }
 }

@@ -57,9 +57,17 @@ class WorkAlertService : Service() {
 
             startForeground(alertId.toInt(), dispatcher.buildNotification(alertId, entity, full = true))
 
+            val contact = entity.contactId?.let { db.watchedDao().get(it) }
+            val volume = (contact?.volume ?: settings.alertVolumePercent) / 100f
+            val urgent = contact == null || contact.priority == 0
+            val deadline = System.currentTimeMillis() + settings.persistentMinutes * 60_000L
+            val maxRepeats = if (contact != null && urgent) Int.MAX_VALUE else settings.alertMaxRepeats.coerceAtLeast(2)
+            val interval = if (contact != null && urgent) 6_000L else settings.alertRepeatIntervalSeconds * 1000L
+            val tone = toneFor(contact?.sound ?: 0)
+
             val vibrator = getVibrator()
             var repeats = 0
-            while (repeats < settings.alertMaxRepeats) {
+            while (repeats < maxRepeats && System.currentTimeMillis() < deadline) {
                 if (db.workAlertDao().isAcknowledged(alertId) == true) break
 
                 vibrator?.let {
@@ -68,23 +76,48 @@ class WorkAlertService : Service() {
                         it.vibrate(VibrationEffect.createWaveform(pattern, -1))
                     }
                 }
+                tone?.let { playTone(it, volume) }
+                if (db.workAlertDao().isAcknowledged(alertId) == true) break
                 if (settings.voiceAlertsEnabled) {
-                    ttsEngine.speakBlocking(
-                        dispatcher.spokenLine(entity, settings),
-                        settings.alertVolumePercent / 100f
-                    ).collect { }
+                    ttsEngine.speakBlocking(dispatcher.spokenLine(entity, settings), volume).collect { }
                 }
 
                 repeats++
                 if (db.workAlertDao().isAcknowledged(alertId) == true) break
-                kotlinx.coroutines.delay(settings.alertRepeatIntervalSeconds * 1000L)
+                kotlinx.coroutines.delay(interval)
             }
             stopSelf()
         }
         return START_REDELIVER_INTENT
     }
 
+    private var ringtone: android.media.Ringtone? = null
+
+    private fun toneFor(sound: Int): android.net.Uri? = when (sound) {
+        3 -> null
+        1 -> android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_RINGTONE)
+        2 -> android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION)
+        else -> android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_ALARM)
+            ?: android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_RINGTONE)
+    }
+
+    /** Plays the tone on the ALARM stream (audible on silent / vibrate) for about four seconds. */
+    private suspend fun playTone(uri: android.net.Uri, volume: Float) {
+        try {
+            val r = android.media.RingtoneManager.getRingtone(applicationContext, uri) ?: return
+            r.audioAttributes = android.media.AudioAttributes.Builder()
+                .setUsage(android.media.AudioAttributes.USAGE_ALARM)
+                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) { r.volume = volume.coerceIn(0.05f, 1f); r.isLooping = true }
+            ringtone = r
+            r.play()
+            kotlinx.coroutines.delay(4_000)
+            r.stop()
+        } catch (_: Exception) { }
+    }
+
     private suspend fun acknowledge(alertId: Long) {
+        try { ringtone?.stop() } catch (_: Exception) { }
         val db = AppDatabase.get(applicationContext)
         db.workAlertDao().acknowledge(alertId, System.currentTimeMillis())
         NotificationManagerCompat.from(applicationContext).cancel(alertId.toInt())
@@ -99,6 +132,7 @@ class WorkAlertService : Service() {
     }
 
     override fun onDestroy() {
+        try { ringtone?.stop() } catch (_: Exception) { }
         job?.cancel()
         ttsEngine.shutdown()
         super.onDestroy()

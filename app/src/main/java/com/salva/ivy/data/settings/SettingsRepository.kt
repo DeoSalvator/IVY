@@ -41,7 +41,17 @@ data class IvySettings(
     /** FOMO: email a copy of each alert to the owner's inbox. */
     val emailCopies: Boolean = true,
     val replyYes: String = "I'm available",
-    val replyNo: String = "Sorry, I can't make that one."
+    val replyNo: String = "Sorry, I can't make that one.",
+    /** Say "new work opportunity from X" without reading message details aloud or on the lock screen. */
+    val privacyMode: Boolean = false,
+    /** Hours after saying yes before reminding you that no confirmation came (0 = off). */
+    val followUpHours: Int = 3,
+    /** Minutes before a confirmed shift to remind you (0 = off). */
+    val reminderLeadMinutes: Int = 120,
+    /** Default hourly rate in dollars (0 = not tracked). */
+    val defaultRate: Float = 0f,
+    /** Urgent people: maximum minutes an unanswered alarm keeps ringing. */
+    val persistentMinutes: Int = 10
 ) {
     fun watchList(): List<String> = watchNames.split(',', ';', '\n').map { it.trim() }.filter { it.length >= 3 }
 
@@ -82,6 +92,11 @@ class SettingsRepository(private val context: Context) {
         val EMAIL_COPIES = booleanPreferencesKey("email_copies")
         val REPLY_YES = stringPreferencesKey("reply_yes")
         val REPLY_NO = stringPreferencesKey("reply_no")
+        val PRIVACY = booleanPreferencesKey("privacy_mode")
+        val FOLLOW_UP = intPreferencesKey("follow_up_hours")
+        val REMINDER = intPreferencesKey("reminder_lead_minutes")
+        val RATE = floatPreferencesKey("default_rate")
+        val PERSIST = intPreferencesKey("persistent_minutes")
     }
 
     val settingsFlow: Flow<IvySettings> = context.dataStore.data.map { p ->
@@ -109,7 +124,12 @@ class SettingsRepository(private val context: Context) {
             watchNames = p[Keys.WATCH_NAMES] ?: "Shawn Hayes",
             emailCopies = p[Keys.EMAIL_COPIES] ?: true,
             replyYes = p[Keys.REPLY_YES] ?: "I'm available",
-            replyNo = p[Keys.REPLY_NO] ?: "Sorry, I can't make that one."
+            replyNo = p[Keys.REPLY_NO] ?: "Sorry, I can't make that one.",
+            privacyMode = p[Keys.PRIVACY] ?: false,
+            followUpHours = p[Keys.FOLLOW_UP] ?: 3,
+            reminderLeadMinutes = p[Keys.REMINDER] ?: 120,
+            defaultRate = p[Keys.RATE] ?: 0f,
+            persistentMinutes = p[Keys.PERSIST] ?: 10
         )
     }
 
@@ -133,6 +153,11 @@ class SettingsRepository(private val context: Context) {
     suspend fun setEmailCopies(v: Boolean) = edit(Keys.EMAIL_COPIES, v)
     suspend fun setReplyYes(v: String) = edit(Keys.REPLY_YES, v.take(300))
     suspend fun setReplyNo(v: String) = edit(Keys.REPLY_NO, v.take(300))
+    suspend fun setPrivacyMode(v: Boolean) = edit(Keys.PRIVACY, v)
+    suspend fun setFollowUpHours(v: Int) = edit(Keys.FOLLOW_UP, v.coerceIn(0, 48))
+    suspend fun setReminderLeadMinutes(v: Int) = edit(Keys.REMINDER, v.coerceIn(0, 24 * 60))
+    suspend fun setDefaultRate(v: Float) = edit(Keys.RATE, v.coerceIn(0f, 1000f))
+    suspend fun setPersistentMinutes(v: Int) = edit(Keys.PERSIST, v.coerceIn(1, 60))
 
     private suspend fun <T> edit(key: androidx.datastore.preferences.core.Preferences.Key<T>, value: T) {
         context.dataStore.edit { it[key] = value }
