@@ -13,6 +13,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.launch
 
 /**
  * Deliberately no DI framework (Hilt/Koin): IVY has a handful of singletons
@@ -44,5 +45,16 @@ class IvyApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         NotificationChannels.ensureCreated(this)
+        // v2: people to watch moved from a typed list in Settings to the People tab.
+        applicationScope.launch {
+            val dao = com.salva.ivy.data.db.AppDatabase.get(this@IvyApplication).watchedDao()
+            if (dao.count() == 0) {
+                settingsRepository.settingsFlow.first().watchList().forEach { n ->
+                    val digits = n.filter { it.isDigit() }
+                    if (digits.length >= 7) dao.insert(com.salva.ivy.data.db.WatchedContactEntity(name = n, phones = digits.takeLast(10)))
+                    else dao.insert(com.salva.ivy.data.db.WatchedContactEntity(name = n, phones = ""))
+                }
+            }
+        }
     }
 }

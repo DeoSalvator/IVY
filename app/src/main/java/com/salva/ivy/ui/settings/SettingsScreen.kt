@@ -1,5 +1,6 @@
 package com.salva.ivy.ui.settings
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -17,31 +18,24 @@ import com.salva.ivy.data.settings.MediumConfidenceBehavior
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
+fun SettingsScreen(viewModel: SettingsViewModel, main: com.salva.ivy.ui.main.MainViewModel) {
     val settings by viewModel.settings.collectAsState()
+    val ctx = androidx.compose.ui.platform.LocalContext.current
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("Settings") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                }
-            )
-        }
-    ) { padding ->
+    Column(Modifier.fillMaxSize().background(com.salva.ivy.ui.theme.FomoBg)) {
         Column(
-            modifier = Modifier.padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)
+            modifier = Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp)
         ) {
-            SectionLabel("FOMO")
-            var watch by androidx.compose.runtime.remember(settings.watchNames) { androidx.compose.runtime.mutableStateOf(settings.watchNames) }
-            OutlinedTextField(
-                value = watch, onValueChange = { watch = it; viewModel.setWatchNames(it) },
-                label = { Text("Always alert for (names or numbers, comma-separated)") },
-                modifier = Modifier.fillMaxWidth()
-            )
+            Text("Settings", style = MaterialTheme.typography.headlineLarge)
+            Spacer(Modifier.height(20.dp))
+            SectionLabel("TRY IT")
+            Button(onClick = { main.triggerWatchedTest() }, modifier = Modifier.fillMaxWidth().height(52.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = com.salva.ivy.ui.theme.IvyWorkRed)) { Text("SIMULATE A SHIFT OFFER", fontWeight = FontWeight.Black) }
+            Text("Rings like a real offer from the first person you watch and emails a copy. Replies to a test are never sent.", color = com.salva.ivy.ui.theme.FomoMuted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 6.dp))
+            OutlinedButton(onClick = { main.triggerTestAlert() }, modifier = Modifier.fillMaxWidth()) { Text("Test the alarm only") }
+
+            Spacer(Modifier.height(24.dp))
+            SectionLabel("REPLIES & COPIES")
             SwitchRow("Email a copy of each alert to my inbox", settings.emailCopies, viewModel::setEmailCopies)
             var yes by androidx.compose.runtime.remember(settings.replyYes) { androidx.compose.runtime.mutableStateOf(settings.replyYes) }
             OutlinedTextField(value = yes, onValueChange = { yes = it; viewModel.setReplyYes(it) }, label = { Text("\"I'm available\" reply") }, modifier = Modifier.fillMaxWidth())
@@ -88,7 +82,7 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
             )
 
             Spacer(Modifier.height(24.dp))
-            SectionLabel("CLASSIFICATION")
+            SectionLabel("OTHER WORK TEXTS (people you don't watch)")
             LabeledSlider(
                 label = "HIGH confidence threshold (${"%.0f".format(settings.thresholds.highConfidence * 100)}%)",
                 value = settings.thresholds.highConfidence, range = 0.4f..0.95f, steps = 10,
@@ -111,6 +105,10 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
                 }
             }
 
+            Spacer(Modifier.height(24.dp))
+            val ver = try { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName } catch (_: Exception) { "" }
+            Text("FOMO $ver · email copies ${if (com.salva.ivy.fomo.EmailRelay.config(ctx) != null) "connected" else "not set up in this build"}",
+                color = com.salva.ivy.ui.theme.FomoMuted, style = MaterialTheme.typography.bodyMedium)
             Spacer(Modifier.height(32.dp))
         }
     }

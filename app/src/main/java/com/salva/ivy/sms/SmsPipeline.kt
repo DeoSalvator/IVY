@@ -51,9 +51,12 @@ class SmsPipeline(
         val settings = settingsRepository.settingsFlow.first()
         if (!recentlySeen(body)) return
 
-        if (settings.workAlertsEnabled && settings.isWatched(senderAddress, displayName)) {
-            handleWatched(senderAddress, displayName ?: senderAddress, body, timestampMillis, settings)
-            return
+        if (settings.workAlertsEnabled) {
+            val contact = db.watchedDao().all().firstOrNull { it.matches(senderAddress, displayName) }
+            if (contact != null) {
+                handleWatched(contact, displayName ?: senderAddress, body, timestampMillis, settings)
+                return
+            }
         }
 
         val dedupeKey = DedupeKey.forSms(senderAddress, timestampMillis, body)
@@ -106,58 +109,64 @@ class SmsPipeline(
 
     /* ---------------- FOMO: watched people (e.g. a scheduler) ---------------- */
 
-    private suspend fun handleWatched(address: String, name: String, body: String, ts: Long, settings: IvySettings) {
+    private suspend fun handleWatched(contact: com.salva.ivy.data.db.WatchedContactEntity, conversation: String, body: String, ts: Long, settings: IvySettings) {
+        val address = "contact:${contact.id}"
         val dedupeKey = DedupeKey.forSms(address, ts, body)
-        if (db.workAlertDao().findByDedupeKey(dedupeKey) != null) return
+        val dao = db.workAlertDao()
+        if (dao.findByDedupeKey(dedupeKey) != null) return
         val shift = ShiftParser.parse(body)
+        val name = contact.name
         val first = name.substringBefore(' ').ifBlank { name }
-        Log.d(TAG, "Watched sender message: ${shift.kind}")
+        Log.d(TAG, "Watched contact message: ${shift.kind}")
+        val base = WorkAlertEntity(
+            dedupeKey = dedupeKey, senderAddress = address, senderDisplayName = conversation, timestampMillis = ts,
+            type = WorkType.OTHER_WORK, urgency = Urgency.LOW, confidence = 1f, tier = ConfidenceTier.MEDIUM,
+            date = shift.date, time = shift.time, location = null, spokenSummary = "",
+            messageText = body.take(1000), contactId = contact.id,
+            startMillis = shift.startMillis, endMillis = shift.endMillis, role = shift.role, venue = shift.venue, client = shift.client
+        )
         when (shift.kind) {
             ShiftParser.Kind.OFFER -> {
                 val summary = shift.summary().ifBlank { body.take(120) }
-                val entity = WorkAlertEntity(
-                    dedupeKey = dedupeKey, senderAddress = address, senderDisplayName = name, timestampMillis = ts,
-                    type = WorkType.SHIFT_OFFER, urgency = if (shift.urgent) Urgency.HIGH else Urgency.MEDIUM,
-                    confidence = 1f, tier = ConfidenceTier.HIGH,
-                    date = shift.date, time = shift.time,
+                val entity = base.copy(
+                    type = WorkType.SHIFT_OFFER, urgency = if (shift.urgent) Urgency.HIGH else Urgency.MEDIUM, tier = ConfidenceTier.HIGH,
                     location = listOfNotNull(shift.venue, shift.client?.let { "for $it" }).joinToString(" ").ifBlank { null },
-                    spokenSummary = spokenOffer(first, shift, body)
+                    spokenSummary = spokenOffer(first, shift, body), status = WorkAlertEntity.Status.OFFERED
                 )
-                val id = db.workAlertDao().insert(entity); if (id <= 0) return
+                val id = dao.insert(entity); if (id <= 0) return
                 alertDispatcher.dispatchFullAlert(id, entity, settings)
                 if (settings.emailCopies) EmailRelay.send(context, "shift offer",
                     (if (shift.urgent) "URGENT shift offer: " else "Shift offer: ") + summary, name, body,
                     listOfNotNull(shift.date, shift.time).joinToString(" · ").ifBlank { null }, entity.location)
             }
             ShiftParser.Kind.CANCELLED -> {
-                val since = ts - 36L * 3600 * 1000
-                val offer = db.workAlertDao().latestOfTypeFrom(address, WorkType.SHIFT_OFFER, since)
-                if (offer != null && !offer.acknowledged) alertDispatcher.stopFullAlert(offer.id)
+                val offer = dao.openOfferFrom(address, ts - 48L * 3600 * 1000)
+                if (offer != null) {
+                    if (!offer.acknowledged) alertDispatcher.stopFullAlert(offer.id)
+                    dao.setStatus(offer.id, WorkAlertEntity.Status.CANCELLED)
+                }
                 val what = offer?.let { listOfNotNull(it.date, it.time).joinToString(" · ") }.orEmpty()
+                dao.insert(base.copy(status = WorkAlertEntity.Status.TEXT, spokenSummary = "$first withdrew" + (if (what.isNotBlank()) " $what" else ""), acknowledged = true))
                 notifyInfo("$first: never mind" + (if (what.isNotBlank()) " ($what)" else ""), body, ts)
                 if (settings.emailCopies) EmailRelay.send(context, "cancelled", "Cancelled by $first" + (if (what.isNotBlank()) ": $what" else ""), name, body, what.ifBlank { null }, offer?.location)
             }
             ShiftParser.Kind.CONFIRMED -> {
-                val offer = db.workAlertDao().latestOfTypeFrom(address, WorkType.SHIFT_OFFER, ts - 7L * 24 * 3600 * 1000)
-                val parsed = offer?.let { ShiftParser.parse(listOfNotNull(it.date, it.time).joinToString(" ")) }
-                val start = parsed?.startMillis; val end = parsed?.endMillis
-                val title = "Work: " + (offer?.location ?: "shift for $first")
+                val offer = dao.offerToConfirm(address, ts - 7L * 24 * 3600 * 1000)
+                if (offer != null) dao.setStatus(offer.id, WorkAlertEntity.Status.SCHEDULED)
+                val start = offer?.startMillis; val end = offer?.endMillis
+                val title = "Work: " + listOfNotNull(offer?.role, offer?.venue?.let { "at $it" }).joinToString(" ").ifBlank { "shift for $first" } + (offer?.client?.let { " ($it)" } ?: "")
                 var added = false
-                if (start != null && end != null) added = CalendarWriter.add(context, title, start, end, offer?.location, "Booked by $name.\n\"$body\"")
+                if (start != null && end != null) added = CalendarWriter.add(context, title, start, end, offer?.venue, "Booked by $name.\n\"${offer?.messageText ?: ""}\"")
                 val what = offer?.let { listOfNotNull(it.date, it.time).joinToString(" · ") }.orEmpty()
+                dao.insert(base.copy(status = WorkAlertEntity.Status.TEXT, spokenSummary = "$first confirmed" + (if (what.isNotBlank()) " $what" else ""), acknowledged = true))
                 val line = "$first confirmed" + (if (what.isNotBlank()) " $what" else "") + if (added) " · added to calendar" else ""
-                notifyInfo(line, body, ts, calendar = if (!added && start != null && end != null) CalendarWriter.insertIntent(title, start, end, offer?.location, "Booked by $name") else null)
-                if (settings.emailCopies) EmailRelay.send(context, "scheduled", "Scheduled: " + (what.ifBlank { "shift with $first" }), name, body, what.ifBlank { null }, offer?.location)
+                notifyInfo(line, body, ts, calendar = if (!added && start != null && end != null) CalendarWriter.insertIntent(title, start, end, offer?.venue, "Booked by $name") else null)
+                if (settings.emailCopies) EmailRelay.send(context, "scheduled", "Scheduled: " + (what.ifBlank { "shift with $first" }), name, body, what.ifBlank { null }, offer?.venue)
             }
             ShiftParser.Kind.OTHER -> {
                 // Any other text from a watched person still gets noticed — one heads-up and one spoken line.
-                val entity = WorkAlertEntity(
-                    dedupeKey = dedupeKey, senderAddress = address, senderDisplayName = name, timestampMillis = ts,
-                    type = WorkType.OTHER_WORK, urgency = Urgency.LOW, confidence = 1f, tier = ConfidenceTier.MEDIUM,
-                    date = shift.date, time = shift.time, location = null,
-                    spokenSummary = "$first texted: " + body.take(140)
-                )
-                val id = db.workAlertDao().insert(entity); if (id <= 0) return
+                val entity = base.copy(status = WorkAlertEntity.Status.TEXT, spokenSummary = "$first texted: " + body.take(140))
+                val id = dao.insert(entity); if (id <= 0) return
                 alertDispatcher.dispatchSoftAlert(id, entity, settings)
                 if (settings.emailCopies) EmailRelay.send(context, "text", "Text from $first", name, body, null, null)
             }

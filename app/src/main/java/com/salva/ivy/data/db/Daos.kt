@@ -36,6 +36,24 @@ interface WorkAlertDao {
     @Query("SELECT * FROM work_alerts WHERE senderAddress = :address AND type = :type AND timestampMillis >= :since ORDER BY timestampMillis DESC LIMIT 1")
     suspend fun latestOfTypeFrom(address: String, type: com.salva.ivy.classifier.WorkType, since: Long): WorkAlertEntity?
 
+    @Query("SELECT * FROM work_alerts WHERE type = 'SHIFT_OFFER' ORDER BY COALESCE(startMillis, timestampMillis) ASC")
+    fun observeOffers(): Flow<List<WorkAlertEntity>>
+
+    @Query("SELECT * FROM work_alerts WHERE contactId IS NOT NULL OR type = 'SHIFT_OFFER' ORDER BY timestampMillis DESC LIMIT 60")
+    fun observeActivity(): Flow<List<WorkAlertEntity>>
+
+    @Query("UPDATE work_alerts SET status = :status WHERE id = :id")
+    suspend fun setStatus(id: Long, status: String)
+
+    @Query("UPDATE work_alerts SET status = :status, replyText = :text, repliedAtMillis = :at, acknowledged = 1, acknowledgedAtMillis = :at WHERE id = :id")
+    suspend fun setReply(id: Long, status: String, text: String, at: Long)
+
+    @Query("SELECT * FROM work_alerts WHERE senderAddress = :address AND type = 'SHIFT_OFFER' AND status IN ('OFFERED','REPLIED_YES') AND timestampMillis >= :since ORDER BY CASE status WHEN 'REPLIED_YES' THEN 0 ELSE 1 END, timestampMillis DESC LIMIT 1")
+    suspend fun offerToConfirm(address: String, since: Long): WorkAlertEntity?
+
+    @Query("SELECT * FROM work_alerts WHERE senderAddress = :address AND type = 'SHIFT_OFFER' AND status IN ('OFFERED','REPLIED_YES') AND timestampMillis >= :since ORDER BY timestampMillis DESC LIMIT 1")
+    suspend fun openOfferFrom(address: String, since: Long): WorkAlertEntity?
+
     @Query("SELECT acknowledged FROM work_alerts WHERE id = :id")
     suspend fun isAcknowledged(id: Long): Boolean?
 }
@@ -68,4 +86,25 @@ interface FeedbackDao {
 
     @Query("SELECT * FROM feedback ORDER BY timestampMillis DESC")
     fun observeAll(): Flow<List<FeedbackEntity>>
+}
+
+@Dao
+interface WatchedContactDao {
+    @Query("SELECT * FROM watched_contacts ORDER BY name")
+    fun observeAll(): Flow<List<WatchedContactEntity>>
+
+    @Query("SELECT * FROM watched_contacts")
+    suspend fun all(): List<WatchedContactEntity>
+
+    @Insert
+    suspend fun insert(c: WatchedContactEntity): Long
+
+    @Update
+    suspend fun update(c: WatchedContactEntity)
+
+    @Query("DELETE FROM watched_contacts WHERE id = :id")
+    suspend fun delete(id: Long)
+
+    @Query("SELECT COUNT(*) FROM watched_contacts")
+    suspend fun count(): Int
 }

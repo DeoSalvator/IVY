@@ -29,20 +29,40 @@ private val LightColors = lightColorScheme(
     onSurface = IvyInk
 )
 
+val FomoBg = Color(0xFF0C0D11)
+val FomoCard = Color(0xFF16181F)
+val FomoCardHi = Color(0xFF1E212A)
+val FomoLine = Color(0xFF2A2D38)
+val FomoMuted = Color(0xFF9097A6)
+val FomoGreen = Color(0xFF2FBF71)
+val FomoAmber = Color(0xFFF2A33A)
+val FomoBlue = Color(0xFF5B8CFF)
+
 private val DarkColors = darkColorScheme(
-    primary = IvyPaper,
-    onPrimary = IvyInk,
+    primary = IvyWorkRed,
+    onPrimary = Color.White,
     secondary = IvyWorkRed,
     onSecondary = Color.White,
-    background = IvyInk,
-    surface = IvyInk,
+    background = FomoBg,
+    surface = FomoBg,
+    surfaceVariant = FomoCard,
+    surfaceContainer = FomoCard,
+    surfaceContainerHigh = FomoCardHi,
+    surfaceContainerLow = FomoCard,
+    surfaceContainerLowest = FomoBg,
+    surfaceContainerHighest = FomoCardHi,
     onBackground = IvyPaper,
-    onSurface = IvyPaper
+    onSurface = IvyPaper,
+    onSurfaceVariant = FomoMuted,
+    outline = FomoLine,
+    outlineVariant = FomoLine,
+    secondaryContainer = Color(0xFF3A1218),
+    onSecondaryContainer = Color(0xFFFFB3BC)
 )
 
 @Composable
 fun IvyTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    darkTheme: Boolean = true, // FOMO is a dark, alarm-style app in every system theme
     dynamicColor: Boolean = false, // off by default: IVY's identity is the fixed work-red, not wallpaper-derived color
     content: @Composable () -> Unit
 ) {

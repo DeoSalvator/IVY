@@ -108,10 +108,22 @@ class DefaultAlertDispatcher(private val context: Context) : AlertDispatcher {
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setContentIntent(openPending)
-            .addAction(0, "OPEN MESSAGE", openPending)
-            .addAction(0, "ACKNOWLEDGE", ackPending)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(entity.spokenSummary))
             .setAutoCancel(false)
             .setOngoing(full)
+
+        if (entity.type == com.salva.ivy.classifier.WorkType.SHIFT_OFFER && entity.contactId != null) {
+            fun reply(action: String, code: Int) = PendingIntent.getBroadcast(
+                context, alertId.toInt() + code,
+                Intent(context, com.salva.ivy.fomo.ReplyReceiver::class.java).setAction(action).putExtra(com.salva.ivy.fomo.ReplyReceiver.EXTRA_ALERT_ID, alertId),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            builder.addAction(0, "I'M AVAILABLE", reply(com.salva.ivy.fomo.ReplyReceiver.ACTION_YES, 3_000_000))
+                .addAction(0, "CAN'T", reply(com.salva.ivy.fomo.ReplyReceiver.ACTION_NO, 4_000_000))
+                .addAction(0, "SILENCE", ackPending)
+        } else {
+            builder.addAction(0, "OPEN", openPending).addAction(0, "SILENCE", ackPending)
+        }
 
         if (full) {
             val fullScreenIntent = Intent(context, WorkAlertActivity::class.java).apply {
@@ -134,7 +146,7 @@ class DefaultAlertDispatcher(private val context: Context) : AlertDispatcher {
         val parts = mutableListOf<String>()
         parts += List(repeats) { "WORK" }.joinToString(". ")
         val details = mutableListOf<String>()
-        if (settings.includeSenderName) entity.senderDisplayName?.let { details += it }
+        if (settings.includeSenderName && entity.contactId == null) entity.senderDisplayName?.let { details += it }
         if (settings.includeDescription) details += entity.spokenSummary
         return (parts + details).joinToString(". ") + "."
     }
