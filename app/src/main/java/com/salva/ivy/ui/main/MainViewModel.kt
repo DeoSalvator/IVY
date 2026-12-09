@@ -67,7 +67,7 @@ class MainViewModel(private val app: IvyApplication) : ViewModel() {
         val entity = WorkAlertEntity(
             dedupeKey = "test-${System.currentTimeMillis()}",
             senderAddress = "TEST",
-            senderDisplayName = "IVY Test",
+            senderDisplayName = "FOMO Test",
             timestampMillis = System.currentTimeMillis(),
             type = WorkType.SHIFT_OFFER,
             urgency = Urgency.HIGH,
@@ -81,6 +81,17 @@ class MainViewModel(private val app: IvyApplication) : ViewModel() {
         val id = db.workAlertDao().insert(entity)
         val currentSettings = app.settingsRepository.settingsFlow.first()
         dispatcher.dispatchFullAlert(id, entity, currentSettings)
+    }
+
+    /** Runs a realistic text from the first watched person through the whole FOMO path
+     *  (parse, alarm, email copy). Replies can't be sent from a test — there's no real chat. */
+    fun triggerWatchedTest() = viewModelScope.launch {
+        val s = app.settingsRepository.settingsFlow.first()
+        val who = s.watchList().firstOrNull() ?: "Shawn Hayes"
+        val c = java.util.Calendar.getInstance().apply { add(java.util.Calendar.DAY_OF_MONTH, 2) }
+        val day = java.text.SimpleDateFormat("MMM d", java.util.Locale.US).format(c.time)
+        val n = (System.currentTimeMillis() / 1000 % 60).toInt()
+        app.smsPipeline.onIncoming(who, who, "TEST $n: are you available $day, 9a-2p av tech at Loews for Encore?", System.currentTimeMillis(), fromNotification = true)
     }
 }
 

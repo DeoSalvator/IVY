@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -34,8 +35,29 @@ data class IvySettings(
     val alertRepeatIntervalSeconds: Int = 20,
     val alertMaxRepeats: Int = 5,
     val useDndPolicyAccess: Boolean = true,
-    val onboardingComplete: Boolean = false
-)
+    val onboardingComplete: Boolean = false,
+    /** FOMO: people whose every text alerts (comma-separated names or numbers). */
+    val watchNames: String = "Shawn Hayes",
+    /** FOMO: email a copy of each alert to the owner's inbox. */
+    val emailCopies: Boolean = true,
+    val replyYes: String = "I'm available",
+    val replyNo: String = "Sorry, I can't make that one."
+) {
+    fun watchList(): List<String> = watchNames.split(',', ';', '\n').map { it.trim() }.filter { it.length >= 3 }
+
+    /** True when the conversation or sender matches someone on the watch list (by name or by number). */
+    fun isWatched(vararg ids: String?): Boolean {
+        val list = watchList(); if (list.isEmpty()) return false
+        return ids.filterNotNull().any { id ->
+            val idL = id.lowercase(); val idDigits = id.filter { it.isDigit() }.takeLast(10)
+            list.any { w ->
+                val wDigits = w.filter { it.isDigit() }
+                if (wDigits.length >= 7) idDigits.isNotEmpty() && idDigits.endsWith(wDigits.takeLast(10))
+                else idL.contains(w.lowercase())
+            }
+        }
+    }
+}
 
 class SettingsRepository(private val context: Context) {
 
@@ -56,6 +78,10 @@ class SettingsRepository(private val context: Context) {
         val MAX_REPEATS = intPreferencesKey("max_repeats")
         val USE_DND_POLICY = booleanPreferencesKey("use_dnd_policy")
         val ONBOARDING_COMPLETE = booleanPreferencesKey("onboarding_complete")
+        val WATCH_NAMES = stringPreferencesKey("watch_names")
+        val EMAIL_COPIES = booleanPreferencesKey("email_copies")
+        val REPLY_YES = stringPreferencesKey("reply_yes")
+        val REPLY_NO = stringPreferencesKey("reply_no")
     }
 
     val settingsFlow: Flow<IvySettings> = context.dataStore.data.map { p ->
@@ -79,7 +105,11 @@ class SettingsRepository(private val context: Context) {
             alertRepeatIntervalSeconds = p[Keys.REPEAT_INTERVAL_SECONDS] ?: 20,
             alertMaxRepeats = p[Keys.MAX_REPEATS] ?: 5,
             useDndPolicyAccess = p[Keys.USE_DND_POLICY] ?: true,
-            onboardingComplete = p[Keys.ONBOARDING_COMPLETE] ?: false
+            onboardingComplete = p[Keys.ONBOARDING_COMPLETE] ?: false,
+            watchNames = p[Keys.WATCH_NAMES] ?: "Shawn Hayes",
+            emailCopies = p[Keys.EMAIL_COPIES] ?: true,
+            replyYes = p[Keys.REPLY_YES] ?: "I'm available",
+            replyNo = p[Keys.REPLY_NO] ?: "Sorry, I can't make that one."
         )
     }
 
@@ -99,6 +129,10 @@ class SettingsRepository(private val context: Context) {
     suspend fun setAlertMaxRepeats(v: Int) = edit(Keys.MAX_REPEATS, v.coerceIn(1, 20))
     suspend fun setUseDndPolicyAccess(v: Boolean) = edit(Keys.USE_DND_POLICY, v)
     suspend fun setOnboardingComplete(v: Boolean) = edit(Keys.ONBOARDING_COMPLETE, v)
+    suspend fun setWatchNames(v: String) = edit(Keys.WATCH_NAMES, v.take(500))
+    suspend fun setEmailCopies(v: Boolean) = edit(Keys.EMAIL_COPIES, v)
+    suspend fun setReplyYes(v: String) = edit(Keys.REPLY_YES, v.take(300))
+    suspend fun setReplyNo(v: String) = edit(Keys.REPLY_NO, v.take(300))
 
     private suspend fun <T> edit(key: androidx.datastore.preferences.core.Preferences.Key<T>, value: T) {
         context.dataStore.edit { it[key] = value }

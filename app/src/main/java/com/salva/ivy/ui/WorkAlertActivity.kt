@@ -40,8 +40,29 @@ class WorkAlertActivity : ComponentActivity() {
                 LaunchedEffect(alertId) { entity = db.workAlertDao().getById(alertId) }
 
                 val scope = rememberCoroutineScope()
+                val settings by app.settingsRepository.settingsFlow.collectAsState(initial = com.salva.ivy.data.settings.IvySettings())
+                fun answer(text: String) {
+                    val e = entity ?: return
+                    val sent = com.salva.ivy.fomo.ReplyRegistry.reply(this@WorkAlertActivity, e.senderAddress, text)
+                    android.widget.Toast.makeText(
+                        this@WorkAlertActivity,
+                        if (sent) "Sent to ${e.senderDisplayName ?: e.senderAddress}: \"$text\"" else "Couldn't send from here — opening Messages",
+                        android.widget.Toast.LENGTH_LONG
+                    ).show()
+                    if (!sent) com.salva.ivy.fomo.ReplyRegistry.openApp(this@WorkAlertActivity, e.senderAddress)
+                    startService(Intent(this@WorkAlertActivity, WorkAlertService::class.java).apply {
+                        action = WorkAlertService.ACTION_ACKNOWLEDGE
+                        putExtra(WorkAlertService.EXTRA_ALERT_ID, alertId)
+                    })
+                    finish()
+                }
                 AlertContent(
                     entity = entity,
+                    replyYes = settings.replyYes,
+                    replyNo = settings.replyNo,
+                    canReply = entity?.let { it.type in REPLYABLE } == true,
+                    onYes = { answer(settings.replyYes) },
+                    onNo = { answer(settings.replyNo) },
                     onAcknowledge = {
                         scope.launch {
                             val ackIntent = Intent(this@WorkAlertActivity, WorkAlertService::class.java).apply {
@@ -68,12 +89,21 @@ class WorkAlertActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_ALERT_ID = "extra_alert_id"
+        private val REPLYABLE = setOf(
+            com.salva.ivy.classifier.WorkType.SHIFT_OFFER, com.salva.ivy.classifier.WorkType.COVERAGE_REQUEST,
+            com.salva.ivy.classifier.WorkType.BOOKING_INQUIRY, com.salva.ivy.classifier.WorkType.RATE_OR_AVAILABILITY_REQUEST
+        )
     }
 }
 
 @Composable
 private fun AlertContent(
     entity: WorkAlertEntity?,
+    replyYes: String,
+    replyNo: String,
+    canReply: Boolean,
+    onYes: () -> Unit,
+    onNo: () -> Unit,
     onAcknowledge: () -> Unit,
     onOpenMessage: () -> Unit
 ) {
@@ -84,7 +114,7 @@ private fun AlertContent(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
-                "WORK",
+                if (entity?.type == com.salva.ivy.classifier.WorkType.SHIFT_OFFER) "SHIFT OFFER" else "WORK",
                 style = MaterialTheme.typography.headlineLarge,
                 color = androidx.compose.ui.graphics.Color.White
             )
@@ -110,18 +140,31 @@ private fun AlertContent(
                     style = MaterialTheme.typography.bodyLarge
                 )
             }
-            Spacer(Modifier.height(48.dp))
-            Button(
+            Spacer(Modifier.height(40.dp))
+            if (canReply) {
+                Button(
+                    onClick = onYes,
+                    colors = ButtonDefaults.buttonColors(containerColor = androidx.compose.ui.graphics.Color.White, contentColor = IvyWorkRed),
+                    modifier = Modifier.fillMaxWidth().height(64.dp)
+                ) { Text(replyYes.uppercase(), fontWeight = FontWeight.Black, style = MaterialTheme.typography.titleLarge) }
+                Spacer(Modifier.height(12.dp))
+                OutlinedButton(
+                    onClick = onNo,
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = androidx.compose.ui.graphics.Color.White),
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("CAN'T MAKE IT") }
+                Spacer(Modifier.height(28.dp))
+            }
+            TextButton(
                 onClick = onOpenMessage,
-                colors = ButtonDefaults.buttonColors(containerColor = androidx.compose.ui.graphics.Color.White, contentColor = IvyWorkRed),
+                colors = ButtonDefaults.textButtonColors(contentColor = androidx.compose.ui.graphics.Color.White),
                 modifier = Modifier.fillMaxWidth()
-            ) { Text("OPEN MESSAGE") }
-            Spacer(Modifier.height(12.dp))
-            OutlinedButton(
+            ) { Text("OPEN FOMO") }
+            TextButton(
                 onClick = onAcknowledge,
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = androidx.compose.ui.graphics.Color.White),
+                colors = ButtonDefaults.textButtonColors(contentColor = androidx.compose.ui.graphics.Color.White),
                 modifier = Modifier.fillMaxWidth()
-            ) { Text("ACKNOWLEDGE") }
+            ) { Text("SILENCE") }
         }
     }
 }

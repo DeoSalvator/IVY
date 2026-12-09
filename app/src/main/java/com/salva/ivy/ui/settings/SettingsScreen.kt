@@ -9,6 +9,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -34,6 +35,21 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
         Column(
             modifier = Modifier.padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)
         ) {
+            SectionLabel("FOMO")
+            var watch by androidx.compose.runtime.remember(settings.watchNames) { androidx.compose.runtime.mutableStateOf(settings.watchNames) }
+            OutlinedTextField(
+                value = watch, onValueChange = { watch = it; viewModel.setWatchNames(it) },
+                label = { Text("Always alert for (names or numbers, comma-separated)") },
+                modifier = Modifier.fillMaxWidth()
+            )
+            SwitchRow("Email a copy of each alert to my inbox", settings.emailCopies, viewModel::setEmailCopies)
+            var yes by androidx.compose.runtime.remember(settings.replyYes) { androidx.compose.runtime.mutableStateOf(settings.replyYes) }
+            OutlinedTextField(value = yes, onValueChange = { yes = it; viewModel.setReplyYes(it) }, label = { Text("\"I'm available\" reply") }, modifier = Modifier.fillMaxWidth())
+            Spacer(Modifier.height(8.dp))
+            var no by androidx.compose.runtime.remember(settings.replyNo) { androidx.compose.runtime.mutableStateOf(settings.replyNo) }
+            OutlinedTextField(value = no, onValueChange = { no = it; viewModel.setReplyNo(it) }, label = { Text("\"Can't make it\" reply") }, modifier = Modifier.fillMaxWidth())
+
+            Spacer(Modifier.height(24.dp))
             SectionLabel("SPOKEN ALERT")
             SwitchRow("Voice alerts", settings.voiceAlertsEnabled, viewModel::setVoiceAlertsEnabled)
             LabeledSlider(

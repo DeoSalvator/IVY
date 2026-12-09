@@ -30,6 +30,12 @@ interface WorkAlertDao {
     @Query("UPDATE work_alerts SET acknowledged = 1, acknowledgedAtMillis = :atMillis WHERE id = :id")
     suspend fun acknowledge(id: Long, atMillis: Long)
 
+    @Query("SELECT * FROM work_alerts WHERE senderAddress = :address AND timestampMillis >= :since ORDER BY timestampMillis DESC LIMIT 1")
+    suspend fun latestFrom(address: String, since: Long): WorkAlertEntity?
+
+    @Query("SELECT * FROM work_alerts WHERE senderAddress = :address AND type = :type AND timestampMillis >= :since ORDER BY timestampMillis DESC LIMIT 1")
+    suspend fun latestOfTypeFrom(address: String, type: com.salva.ivy.classifier.WorkType, since: Long): WorkAlertEntity?
+
     @Query("SELECT acknowledged FROM work_alerts WHERE id = :id")
     suspend fun isAcknowledged(id: Long): Boolean?
 }

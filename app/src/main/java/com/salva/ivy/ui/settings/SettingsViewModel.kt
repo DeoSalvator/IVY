@@ -33,6 +33,10 @@ class SettingsViewModel(private val repo: SettingsRepository) : ViewModel() {
     fun setAlertMaxRepeats(v: Int) = viewModelScope.launch { repo.setAlertMaxRepeats(v) }
     fun setUseDndPolicyAccess(v: Boolean) = viewModelScope.launch { repo.setUseDndPolicyAccess(v) }
     fun setOnboardingComplete(v: Boolean) = viewModelScope.launch { repo.setOnboardingComplete(v) }
+    fun setWatchNames(v: String) = viewModelScope.launch { repo.setWatchNames(v) }
+    fun setEmailCopies(v: Boolean) = viewModelScope.launch { repo.setEmailCopies(v) }
+    fun setReplyYes(v: String) = viewModelScope.launch { repo.setReplyYes(v) }
+    fun setReplyNo(v: String) = viewModelScope.launch { repo.setReplyNo(v) }
 }
 
 class SettingsViewModelFactory(private val repo: SettingsRepository) : ViewModelProvider.Factory {

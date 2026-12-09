@@ -13,6 +13,11 @@ import com.salva.ivy.data.settings.IvySettings
 import com.salva.ivy.data.settings.MediumConfidenceBehavior
 import com.salva.ivy.data.settings.SettingsRepository
 import com.salva.ivy.util.DedupeKey
+import com.salva.ivy.classifier.Urgency
+import com.salva.ivy.classifier.WorkType
+import com.salva.ivy.fomo.CalendarWriter
+import com.salva.ivy.fomo.EmailRelay
+import com.salva.ivy.fomo.ShiftParser
 import kotlinx.coroutines.flow.first
 
 /**
@@ -31,7 +36,25 @@ class SmsPipeline(
     private val db = AppDatabase.get(context)
 
     suspend fun onSmsReceived(senderAddress: String, body: String, timestampMillis: Long) {
+        // With notification access, the messaging app's notification carries the contact's name (which the
+        // watch list matches) and a reply action — give it a moment to arrive first; the SMS is the backup.
+        if (com.salva.ivy.fomo.MessagesListener.isEnabled(context)) kotlinx.coroutines.delay(4_000)
+        onIncoming(senderAddress, null, body, timestampMillis, fromNotification = false)
+    }
+
+    /**
+     * One incoming message from either source: an SMS broadcast (address = phone number) or a
+     * messaging-app notification (address = conversation name; this is how RCS chats arrive).
+     * The same text can arrive both ways within seconds, so a short in-memory window drops the twin.
+     */
+    suspend fun onIncoming(senderAddress: String, displayName: String?, body: String, timestampMillis: Long, fromNotification: Boolean) {
         val settings = settingsRepository.settingsFlow.first()
+        if (!recentlySeen(body)) return
+
+        if (settings.workAlertsEnabled && settings.isWatched(senderAddress, displayName)) {
+            handleWatched(senderAddress, displayName ?: senderAddress, body, timestampMillis, settings)
+            return
+        }
 
         val dedupeKey = DedupeKey.forSms(senderAddress, timestampMillis, body)
         if (db.workAlertDao().findByDedupeKey(dedupeKey) != null) {
@@ -76,6 +99,104 @@ class SmsPipeline(
         if (id <= 0) return // insert was ignored (race with another dedupe-key match)
 
         dispatchAlert(id, entity, result.tier, settings)
+        if (settings.emailCopies && result.tier == ConfidenceTier.HIGH) {
+            EmailRelay.send(context, "work", "Work text: ${entity.spokenSummary}".take(160), senderRecord?.displayName ?: displayName ?: senderAddress, body, listOfNotNull(entity.date, entity.time).joinToString(" · ").ifBlank { null }, entity.location)
+        }
+    }
+
+    /* ---------------- FOMO: watched people (e.g. a scheduler) ---------------- */
+
+    private suspend fun handleWatched(address: String, name: String, body: String, ts: Long, settings: IvySettings) {
+        val dedupeKey = DedupeKey.forSms(address, ts, body)
+        if (db.workAlertDao().findByDedupeKey(dedupeKey) != null) return
+        val shift = ShiftParser.parse(body)
+        val first = name.substringBefore(' ').ifBlank { name }
+        Log.d(TAG, "Watched sender message: ${shift.kind}")
+        when (shift.kind) {
+            ShiftParser.Kind.OFFER -> {
+                val summary = shift.summary().ifBlank { body.take(120) }
+                val entity = WorkAlertEntity(
+                    dedupeKey = dedupeKey, senderAddress = address, senderDisplayName = name, timestampMillis = ts,
+                    type = WorkType.SHIFT_OFFER, urgency = if (shift.urgent) Urgency.HIGH else Urgency.MEDIUM,
+                    confidence = 1f, tier = ConfidenceTier.HIGH,
+                    date = shift.date, time = shift.time,
+                    location = listOfNotNull(shift.venue, shift.client?.let { "for $it" }).joinToString(" ").ifBlank { null },
+                    spokenSummary = spokenOffer(first, shift, body)
+                )
+                val id = db.workAlertDao().insert(entity); if (id <= 0) return
+                alertDispatcher.dispatchFullAlert(id, entity, settings)
+                if (settings.emailCopies) EmailRelay.send(context, "shift offer",
+                    (if (shift.urgent) "URGENT shift offer: " else "Shift offer: ") + summary, name, body,
+                    listOfNotNull(shift.date, shift.time).joinToString(" · ").ifBlank { null }, entity.location)
+            }
+            ShiftParser.Kind.CANCELLED -> {
+                val since = ts - 36L * 3600 * 1000
+                val offer = db.workAlertDao().latestOfTypeFrom(address, WorkType.SHIFT_OFFER, since)
+                if (offer != null && !offer.acknowledged) alertDispatcher.stopFullAlert(offer.id)
+                val what = offer?.let { listOfNotNull(it.date, it.time).joinToString(" · ") }.orEmpty()
+                notifyInfo("$first: never mind" + (if (what.isNotBlank()) " ($what)" else ""), body, ts)
+                if (settings.emailCopies) EmailRelay.send(context, "cancelled", "Cancelled by $first" + (if (what.isNotBlank()) ": $what" else ""), name, body, what.ifBlank { null }, offer?.location)
+            }
+            ShiftParser.Kind.CONFIRMED -> {
+                val offer = db.workAlertDao().latestOfTypeFrom(address, WorkType.SHIFT_OFFER, ts - 7L * 24 * 3600 * 1000)
+                val parsed = offer?.let { ShiftParser.parse(listOfNotNull(it.date, it.time).joinToString(" ")) }
+                val start = parsed?.startMillis; val end = parsed?.endMillis
+                val title = "Work: " + (offer?.location ?: "shift for $first")
+                var added = false
+                if (start != null && end != null) added = CalendarWriter.add(context, title, start, end, offer?.location, "Booked by $name.\n\"$body\"")
+                val what = offer?.let { listOfNotNull(it.date, it.time).joinToString(" · ") }.orEmpty()
+                val line = "$first confirmed" + (if (what.isNotBlank()) " $what" else "") + if (added) " · added to calendar" else ""
+                notifyInfo(line, body, ts, calendar = if (!added && start != null && end != null) CalendarWriter.insertIntent(title, start, end, offer?.location, "Booked by $name") else null)
+                if (settings.emailCopies) EmailRelay.send(context, "scheduled", "Scheduled: " + (what.ifBlank { "shift with $first" }), name, body, what.ifBlank { null }, offer?.location)
+            }
+            ShiftParser.Kind.OTHER -> {
+                // Any other text from a watched person still gets noticed — one heads-up and one spoken line.
+                val entity = WorkAlertEntity(
+                    dedupeKey = dedupeKey, senderAddress = address, senderDisplayName = name, timestampMillis = ts,
+                    type = WorkType.OTHER_WORK, urgency = Urgency.LOW, confidence = 1f, tier = ConfidenceTier.MEDIUM,
+                    date = shift.date, time = shift.time, location = null,
+                    spokenSummary = "$first texted: " + body.take(140)
+                )
+                val id = db.workAlertDao().insert(entity); if (id <= 0) return
+                alertDispatcher.dispatchSoftAlert(id, entity, settings)
+                if (settings.emailCopies) EmailRelay.send(context, "text", "Text from $first", name, body, null, null)
+            }
+        }
+    }
+
+    private fun spokenOffer(first: String, s: ShiftParser.Shift, body: String): String {
+        val parts = listOfNotNull(
+            if (s.urgent) "Urgent" else null,
+            "$first asks if you're available",
+            s.date, s.time?.let { spokenTime(it) }, s.role, s.venue?.let { "at $it" }, s.client?.let { "for $it" }
+        )
+        return if (s.date == null && s.time == null && s.venue == null) "$first: ${body.take(120)}" else parts.joinToString(", ")
+    }
+
+    /** "9a–2p" -> "9 AM to 2 PM" so text-to-speech reads it naturally. */
+    private fun spokenTime(t: String): String = t.replace("–", " to ")
+        .replace(Regex("(\\d)\\s*a\\.?m?\\.?\\b", RegexOption.IGNORE_CASE), "$1 AM")
+        .replace(Regex("(\\d)\\s*p\\.?m?\\.?\\b", RegexOption.IGNORE_CASE), "$1 PM")
+
+    private fun notifyInfo(title: String, text: String, ts: Long, calendar: android.content.Intent? = null) {
+        val nm = context.getSystemService(android.app.NotificationManager::class.java) ?: return
+        val b = androidx.core.app.NotificationCompat.Builder(context, com.salva.ivy.alert.NotificationChannels.QUIET_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle(title).setContentText(text)
+            .setStyle(androidx.core.app.NotificationCompat.BigTextStyle().bigText(text))
+            .setWhen(ts).setAutoCancel(true)
+        if (calendar != null) b.addAction(0, "ADD TO CALENDAR", android.app.PendingIntent.getActivity(context, (ts % 100000).toInt(), calendar, android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT))
+        try { nm.notify((ts % Int.MAX_VALUE).toInt(), b.build()) } catch (_: SecurityException) { }
+    }
+
+    private val seen = java.util.LinkedHashMap<Int, Long>()
+
+    /** Returns false if the same text was handled in the last 3 minutes (SMS + notification twins, notification re-posts). */
+    @Synchronized private fun recentlySeen(body: String): Boolean {
+        val now = System.currentTimeMillis(); val h = body.trim().hashCode()
+        seen.entries.removeIf { now - it.value > 180_000 }
+        if (seen.containsKey(h)) return false
+        seen[h] = now; return true
     }
 
     private suspend fun dispatchAlert(

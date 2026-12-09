@@ -30,6 +30,9 @@ interface AlertDispatcher {
 
     /** MEDIUM confidence, "quiet": a normal-priority notification only, no sound override, no speech. */
     suspend fun dispatchQuietNotification(alertId: Long, entity: WorkAlertEntity)
+
+    /** Stops a ringing full alert (the sender withdrew the request). */
+    fun stopFullAlert(alertId: Long)
 }
 
 class DefaultAlertDispatcher(private val context: Context) : AlertDispatcher {
@@ -41,6 +44,15 @@ class DefaultAlertDispatcher(private val context: Context) : AlertDispatcher {
             putExtra(WorkAlertService.EXTRA_ALERT_ID, alertId)
         }
         ContextCompat.startForegroundService(context, serviceIntent)
+    }
+
+    override fun stopFullAlert(alertId: Long) {
+        val i = Intent(context, WorkAlertService::class.java).apply {
+            action = WorkAlertService.ACTION_ACKNOWLEDGE
+            putExtra(WorkAlertService.EXTRA_ALERT_ID, alertId)
+        }
+        try { context.startService(i) } catch (_: Exception) { }
+        context.getSystemService<NotificationManager>()?.cancel(alertId.toInt())
     }
 
     override suspend fun dispatchSoftAlert(alertId: Long, entity: WorkAlertEntity, settings: IvySettings) {
@@ -91,7 +103,7 @@ class DefaultAlertDispatcher(private val context: Context) : AlertDispatcher {
 
         val builder = NotificationCompat.Builder(context, channel)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentTitle("WORK")
+            .setContentTitle(if (entity.type == com.salva.ivy.classifier.WorkType.SHIFT_OFFER) "SHIFT OFFER · ${entity.senderDisplayName ?: entity.senderAddress}" else "WORK")
             .setContentText(entity.spokenSummary)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
