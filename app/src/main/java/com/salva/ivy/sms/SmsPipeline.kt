@@ -58,6 +58,8 @@ class SmsPipeline(
                 return
             }
         }
+        // Default: only the people on the watch list can alert. Everyone else is left alone.
+        if (settings.onlyWatched) return
 
         val dedupeKey = DedupeKey.forSms(senderAddress, timestampMillis, body)
         if (db.workAlertDao().findByDedupeKey(dedupeKey) != null) {

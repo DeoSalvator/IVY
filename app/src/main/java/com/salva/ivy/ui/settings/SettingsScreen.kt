@@ -91,12 +91,15 @@ fun SettingsScreen(viewModel: SettingsViewModel, main: MainViewModel, onOpenHeal
 
             SectionHeader("Texts from people you don't watch")
             Panel {
+                ListRow(null, "Only alert for people I watch", "Recommended. Every other message is left alone — no sound, no notification from FoMo\\.") { YellowSwitch(s.onlyWatched, viewModel::setOnlyWatched) }
+                if (!s.onlyWatched) {
                 Text("Likely work texts from anyone else", fontWeight = FontWeight.SemiBold)
                 MediumConfidenceBehavior.entries.forEach { option ->
                     Row(Modifier.fillMaxWidth().clickable { viewModel.setMediumConfidenceBehavior(option) }, verticalAlignment = Alignment.CenterVertically) {
                         RadioButton(s.mediumConfidenceBehavior == option, { viewModel.setMediumConfidenceBehavior(option) }, colors = RadioButtonDefaults.colors(selectedColor = FomoYellow))
                         Text(when (option) { MediumConfidenceBehavior.QUIET_NOTIFICATION -> "Quiet notification"; MediumConfidenceBehavior.SOFT_ALERT -> "One spoken heads-up"; MediumConfidenceBehavior.FULL_ALERT -> "Full alarm" })
                     }
+                }
                 }
             }
 

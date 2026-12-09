@@ -42,6 +42,7 @@ class SettingsViewModel(private val repo: SettingsRepository) : ViewModel() {
     fun setReminderLeadMinutes(v: Int) = viewModelScope.launch { repo.setReminderLeadMinutes(v) }
     fun setDefaultRate(v: Float) = viewModelScope.launch { repo.setDefaultRate(v) }
     fun setPersistentMinutes(v: Int) = viewModelScope.launch { repo.setPersistentMinutes(v) }
+    fun setOnlyWatched(v: Boolean) = viewModelScope.launch { repo.setOnlyWatched(v) }
 }
 
 class SettingsViewModelFactory(private val repo: SettingsRepository) : ViewModelProvider.Factory {

@@ -51,7 +51,9 @@ data class IvySettings(
     /** Default hourly rate in dollars (0 = not tracked). */
     val defaultRate: Float = 0f,
     /** Urgent people: maximum minutes an unanswered alarm keeps ringing. */
-    val persistentMinutes: Int = 10
+    val persistentMinutes: Int = 10,
+    /** Alert only for watched people; ignore every other message (default). */
+    val onlyWatched: Boolean = true
 ) {
     fun watchList(): List<String> = watchNames.split(',', ';', '\n').map { it.trim() }.filter { it.length >= 3 }
 
@@ -97,6 +99,7 @@ class SettingsRepository(private val context: Context) {
         val REMINDER = intPreferencesKey("reminder_lead_minutes")
         val RATE = floatPreferencesKey("default_rate")
         val PERSIST = intPreferencesKey("persistent_minutes")
+        val ONLY_WATCHED = booleanPreferencesKey("only_watched")
     }
 
     val settingsFlow: Flow<IvySettings> = context.dataStore.data.map { p ->
@@ -129,7 +132,8 @@ class SettingsRepository(private val context: Context) {
             followUpHours = p[Keys.FOLLOW_UP] ?: 3,
             reminderLeadMinutes = p[Keys.REMINDER] ?: 120,
             defaultRate = p[Keys.RATE] ?: 0f,
-            persistentMinutes = p[Keys.PERSIST] ?: 10
+            persistentMinutes = p[Keys.PERSIST] ?: 10,
+            onlyWatched = p[Keys.ONLY_WATCHED] ?: true
         )
     }
 
@@ -158,6 +162,7 @@ class SettingsRepository(private val context: Context) {
     suspend fun setReminderLeadMinutes(v: Int) = edit(Keys.REMINDER, v.coerceIn(0, 24 * 60))
     suspend fun setDefaultRate(v: Float) = edit(Keys.RATE, v.coerceIn(0f, 1000f))
     suspend fun setPersistentMinutes(v: Int) = edit(Keys.PERSIST, v.coerceIn(1, 60))
+    suspend fun setOnlyWatched(v: Boolean) = edit(Keys.ONLY_WATCHED, v)
 
     private suspend fun <T> edit(key: androidx.datastore.preferences.core.Preferences.Key<T>, value: T) {
         context.dataStore.edit { it[key] = value }
