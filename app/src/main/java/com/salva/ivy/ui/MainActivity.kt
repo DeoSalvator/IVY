@@ -12,6 +12,10 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.BackHandler
+import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Settings as SettingsIcon
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -45,7 +49,7 @@ import kotlinx.coroutines.launch
 
 private enum class Tab(val label: String, val icon: androidx.compose.ui.graphics.vector.ImageVector) {
     HOME("Home", androidx.compose.material.icons.Icons.Default.Home), SHIFTS("Shifts", androidx.compose.material.icons.Icons.Default.DateRange),
-    PEOPLE("People", androidx.compose.material.icons.Icons.Default.Person), SETTINGS("Settings", androidx.compose.material.icons.Icons.Default.Settings)
+    PEOPLE("People", androidx.compose.material.icons.Icons.Default.Person), SETTINGS("Settings", androidx.compose.material.icons.Icons.Default.SettingsIcon)
 }
 
 class MainActivity : ComponentActivity() {
