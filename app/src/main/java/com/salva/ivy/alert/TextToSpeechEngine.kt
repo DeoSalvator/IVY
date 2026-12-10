@@ -49,6 +49,9 @@ class TextToSpeechEngine(context: Context) {
         awaitClose { }
     }
 
+    /** Cuts off anything being spoken right now. */
+    fun stopNow() { try { tts?.stop() } catch (_: Exception) { } }
+
     fun shutdown() {
         tts?.stop()
         tts?.shutdown()

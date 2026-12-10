@@ -58,6 +58,7 @@ class WorkAlertActivity : ComponentActivity() {
                 var conflict by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
                 var busy by remember { mutableStateOf(false) }
                 var custom by remember { mutableStateOf(false) }
+                var stopped by remember { mutableStateOf(false) }
                 LaunchedEffect(alertId) {
                     entity = db.workAlertDao().getById(alertId)
                     entity?.let { conflict = Conflicts.describe(this@WorkAlertActivity, it) }
@@ -71,6 +72,9 @@ class WorkAlertActivity : ComponentActivity() {
                         putExtra(WorkAlertService.EXTRA_ALERT_ID, alertId)
                     })
                 }
+                fun snooze() {
+                    startService(WorkAlertService.intent(this@WorkAlertActivity, alertId, WorkAlertService.ACTION_SNOOZE))
+                }
                 fun answer(yes: Boolean) {
                     if (busy) return; busy = true
                     scope.launch { ReplyActions.respond(this@WorkAlertActivity, alertId, yes); finish() }
@@ -81,6 +85,13 @@ class WorkAlertActivity : ComponentActivity() {
                     canReply = entity?.let { it.type == WorkType.SHIFT_OFFER && it.contactId != null } == true, busy = busy,
                     onYes = { answer(true) }, onNo = { answer(false) }, onCustom = { custom = true },
                     onSilence = { silence(); finish() },
+                    stopped = stopped,
+                    onStop = {
+                        silence(); stopped = true
+                        // Nothing left to answer: close. An offer stays open for the reply buttons.
+                        if (entity?.let { it.type == WorkType.SHIFT_OFFER && it.contactId != null } != true) finish()
+                    },
+                    onSnooze = { snooze(); finish() },
                     onOpenChat = {
                         silence()
                         val conv = entity?.senderDisplayName ?: ""
@@ -105,7 +116,8 @@ class WorkAlertActivity : ComponentActivity() {
 @Composable
 private fun OfferScreen(
     a: WorkAlertEntity?, conflict: Pair<Boolean, String>?, yesLabel: String, privacy: Boolean, canReply: Boolean, busy: Boolean,
-    onYes: () -> Unit, onNo: () -> Unit, onCustom: () -> Unit, onSilence: () -> Unit, onOpenChat: () -> Unit
+    onYes: () -> Unit, onNo: () -> Unit, onCustom: () -> Unit, onSilence: () -> Unit, onOpenChat: () -> Unit,
+    stopped: Boolean, onStop: () -> Unit, onSnooze: () -> Unit
 ) {
     val pulse = rememberInfiniteTransition(label = "p").animateFloat(0.45f, 1f, infiniteRepeatable(tween(650), RepeatMode.Reverse), label = "a")
     val offer = a?.type == WorkType.SHIFT_OFFER
@@ -125,7 +137,18 @@ private fun OfferScreen(
                     color = FomoYellow, fontWeight = FontWeight.Black, letterSpacing = 2.sp, fontSize = 14.sp
                 )
             }
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(16.dp))
+            if (!stopped) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    YellowButton("STOP", Modifier.weight(1.4f), 76.dp, onClick = onStop)
+                    GhostButton("SNOOZE", Modifier.weight(1f), 76.dp, onClick = onSnooze)
+                }
+                Spacer(Modifier.height(6.dp))
+                Text("Or press the power button — that counts as “got it”.", color = FomoMuted, fontSize = 13.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
+            } else {
+                Text("✓  Got it — alarm stopped", color = FomoGreen, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            }
+            Spacer(Modifier.height(18.dp))
             if (a == null) { Text("Loading…", color = FomoMuted); return@Column }
 
             Text(a.senderDisplayName ?: a.senderAddress, fontSize = 34.sp, fontWeight = FontWeight.Black, lineHeight = 38.sp)
@@ -169,8 +192,8 @@ private fun OfferScreen(
             }
             Spacer(Modifier.height(10.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                Text("Silence alarm", color = IvyPaper, fontWeight = FontWeight.Bold, modifier = Modifier.clickable(onClick = onSilence).padding(12.dp))
-                Text("·", color = FomoMuted)
+                if (stopped) Text("Close", color = IvyPaper, fontWeight = FontWeight.Bold, modifier = Modifier.clickable(onClick = onSilence).padding(12.dp))
+                if (stopped) Text("·", color = FomoMuted)
                 Text("Open conversation", color = IvyPaper, fontWeight = FontWeight.Bold, modifier = Modifier.clickable(onClick = onOpenChat).padding(12.dp))
             }
         }

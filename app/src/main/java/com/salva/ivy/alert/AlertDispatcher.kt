@@ -99,6 +99,11 @@ class DefaultAlertDispatcher(private val context: Context) : AlertDispatcher {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val snoozePending = PendingIntent.getService(
+            context, alertId.toInt() + 6_000_000, WorkAlertService.intent(context, alertId, WorkAlertService.ACTION_SNOOZE),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
         val channel = if (full) NotificationChannels.WORK_ALERT_CHANNEL_ID else NotificationChannels.QUIET_CHANNEL_ID
 
         val builder = NotificationCompat.Builder(context, channel)
@@ -115,7 +120,10 @@ class DefaultAlertDispatcher(private val context: Context) : AlertDispatcher {
             .setAutoCancel(false)
             .setOngoing(full)
 
-        if (entity.type == com.salva.ivy.classifier.WorkType.SHIFT_OFFER && entity.contactId != null) {
+        // Every alert gets the two simple buttons first: STOP (= "I got it") and SNOOZE.
+        if (full) builder.addAction(0, "STOP", ackPending).addAction(0, "SNOOZE ${WorkAlertService.SNOOZE_MINUTES} MIN", snoozePending)
+
+        if (entity.type == com.salva.ivy.classifier.WorkType.SHIFT_OFFER && entity.contactId != null && !full) {
             fun reply(action: String, code: Int) = PendingIntent.getBroadcast(
                 context, alertId.toInt() + code,
                 Intent(context, com.salva.ivy.fomo.ReplyReceiver::class.java).setAction(action).putExtra(com.salva.ivy.fomo.ReplyReceiver.EXTRA_ALERT_ID, alertId),
@@ -132,6 +140,8 @@ class DefaultAlertDispatcher(private val context: Context) : AlertDispatcher {
             builder.addAction(0, "I'M AVAILABLE", reply(com.salva.ivy.fomo.ReplyReceiver.ACTION_YES, 3_000_000))
                 .addAction(0, "CAN'T", reply(com.salva.ivy.fomo.ReplyReceiver.ACTION_NO, 4_000_000))
                 .addAction(custom)
+        } else if (full) {
+            builder.addAction(0, "OPEN", openPending)
         } else {
             builder.addAction(0, "OPEN", openPending).addAction(0, "SILENCE", ackPending)
         }
@@ -149,6 +159,30 @@ class DefaultAlertDispatcher(private val context: Context) : AlertDispatcher {
         }
 
         return builder.build()
+    }
+
+    /** Quiet notification shown while an alert is snoozed: when it comes back, plus STOP. */
+    internal fun buildSnoozedNotification(alertId: Long, entity: WorkAlertEntity, until: Long): android.app.Notification {
+        val openPending = PendingIntent.getActivity(
+            context, alertId.toInt(), Intent(context, WorkAlertActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK; putExtra(WorkAlertActivity.EXTRA_ALERT_ID, alertId)
+            }, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val ackPending = PendingIntent.getService(
+            context, alertId.toInt() + 1_000_000, WorkAlertService.intent(context, alertId, WorkAlertService.ACTION_ACKNOWLEDGE),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val time = java.text.SimpleDateFormat("h:mm a", java.util.Locale.US).format(java.util.Date(until))
+        val who = if (com.salva.ivy.IvyApplication.privacy) "Work message" else (entity.senderDisplayName ?: entity.senderAddress)
+        return NotificationCompat.Builder(context, NotificationChannels.QUIET_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle("Snoozed · rings again at $time")
+            .setContentText(who)
+            .setContentIntent(openPending)
+            .setOngoing(true)
+            .setSilent(true)
+            .addAction(0, "STOP", ackPending)
+            .build()
     }
 
     /** Package-visible so WorkAlertService can build the same spoken line on each repeat. */

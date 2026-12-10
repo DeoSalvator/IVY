@@ -1,7 +1,11 @@
 package com.salva.ivy.alert
 
 import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.os.PowerManager
 import android.os.Build
 import android.os.IBinder
 import android.os.VibrationEffect
@@ -31,6 +35,10 @@ class WorkAlertService : Service() {
     private val scope = CoroutineScope(Dispatchers.Default)
     private lateinit var dispatcher: DefaultAlertDispatcher
     private lateinit var ttsEngine: TextToSpeechEngine
+    private var currentAlertId = -1L
+    private var ringingSince = 0L
+    private var screenReceiver: BroadcastReceiver? = null
+    private var wakeLock: PowerManager.WakeLock? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -46,16 +54,33 @@ class WorkAlertService : Service() {
             scope.launch { acknowledge(alertId) }
             return START_NOT_STICKY
         }
+        if (intent?.action == ACTION_SNOOZE) {
+            snooze(alertId)
+            return START_NOT_STICKY
+        }
+        startRinging(alertId, delayFirst = 0L)
+        return START_REDELIVER_INTENT
+    }
+
+    /** Rings (after an optional snooze delay) until acknowledged, snoozed again, or out of time. */
+    private fun startRinging(alertId: Long, delayFirst: Long) {
 
         val db = AppDatabase.get(applicationContext)
         val settingsRepo = (applicationContext as IvyApplication).settingsRepository
 
         job?.cancel()
+        currentAlertId = alertId
         job = scope.launch {
             val entity = db.workAlertDao().getById(alertId) ?: run { stopSelf(); return@launch }
             val settings = settingsRepo.settingsFlow.first()
 
+            if (delayFirst > 0) {
+                startForeground(alertId.toInt(), dispatcher.buildSnoozedNotification(alertId, entity, System.currentTimeMillis() + delayFirst))
+                kotlinx.coroutines.delay(delayFirst)
+                if (db.workAlertDao().isAcknowledged(alertId) == true) { stopSelf(); return@launch }
+            }
             startForeground(alertId.toInt(), dispatcher.buildNotification(alertId, entity, full = true))
+            beginPowerButtonWatch()
 
             val contact = entity.contactId?.let { db.watchedDao().get(it) }
             val volume = (contact?.volume ?: settings.alertVolumePercent) / 100f
@@ -86,9 +111,54 @@ class WorkAlertService : Service() {
                 if (db.workAlertDao().isAcknowledged(alertId) == true) break
                 kotlinx.coroutines.delay(interval)
             }
+            endPowerButtonWatch()
             stopSelf()
         }
-        return START_REDELIVER_INTENT
+    }
+
+    /**
+     * While ringing: keep the screen lit and treat a power-button press (screen turning off)
+     * as "I got the message". A short grace period ignores the screen flicker of the alert itself.
+     */
+    private fun beginPowerButtonWatch() {
+        ringingSince = System.currentTimeMillis()
+        if (wakeLock == null) {
+            @Suppress("DEPRECATION")
+            wakeLock = getSystemService<PowerManager>()?.newWakeLock(
+                PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP, "fomo:ringing"
+            )?.apply { setReferenceCounted(false); acquire(30 * 60_000L) }
+        }
+        if (screenReceiver != null) return
+        val r = object : BroadcastReceiver() {
+            override fun onReceive(c: Context?, i: Intent?) {
+                if (i?.action != Intent.ACTION_SCREEN_OFF) return
+                if (System.currentTimeMillis() - ringingSince < 1_500) return
+                val id = currentAlertId
+                if (id >= 0) scope.launch { acknowledge(id) }
+            }
+        }
+        screenReceiver = r
+        registerReceiver(r, IntentFilter(Intent.ACTION_SCREEN_OFF))
+    }
+
+    private fun endPowerButtonWatch() {
+        screenReceiver?.let { try { unregisterReceiver(it) } catch (_: Exception) { } }
+        screenReceiver = null
+        try { wakeLock?.takeIf { it.isHeld }?.release() } catch (_: Exception) { }
+        wakeLock = null
+    }
+
+    private fun stopSound() {
+        try { ringtone?.stop() } catch (_: Exception) { }
+        ttsEngine.stopNow()
+        val v = getVibrator(); try { v?.cancel() } catch (_: Exception) { }
+    }
+
+    private fun snooze(alertId: Long) {
+        job?.cancel()
+        stopSound()
+        endPowerButtonWatch()
+        startRinging(alertId, delayFirst = SNOOZE_MINUTES * 60_000L)
     }
 
     private var ringtone: android.media.Ringtone? = null
@@ -117,10 +187,19 @@ class WorkAlertService : Service() {
     }
 
     private suspend fun acknowledge(alertId: Long) {
-        try { ringtone?.stop() } catch (_: Exception) { }
+        job?.cancel()
+        stopSound()
+        endPowerButtonWatch()
         val db = AppDatabase.get(applicationContext)
         db.workAlertDao().acknowledge(alertId, System.currentTimeMillis())
-        NotificationManagerCompat.from(applicationContext).cancel(alertId.toInt())
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        val nm = NotificationManagerCompat.from(applicationContext)
+        nm.cancel(alertId.toInt())
+        // An offer still needs an answer: leave a quiet notification with the reply buttons.
+        val e = db.workAlertDao().getById(alertId)
+        if (e != null && e.type == com.salva.ivy.classifier.WorkType.SHIFT_OFFER && e.contactId != null && e.isOpenOffer) {
+            try { nm.notify(alertId.toInt(), dispatcher.buildNotification(alertId, e, full = false)) } catch (_: SecurityException) { }
+        }
         stopSelf()
     }
 
@@ -132,8 +211,9 @@ class WorkAlertService : Service() {
     }
 
     override fun onDestroy() {
-        try { ringtone?.stop() } catch (_: Exception) { }
         job?.cancel()
+        stopSound()
+        endPowerButtonWatch()
         ttsEngine.shutdown()
         super.onDestroy()
     }
@@ -143,5 +223,10 @@ class WorkAlertService : Service() {
     companion object {
         const val EXTRA_ALERT_ID = "extra_alert_id"
         const val ACTION_ACKNOWLEDGE = "com.salva.ivy.action.ACKNOWLEDGE"
+        const val ACTION_SNOOZE = "com.salva.ivy.action.SNOOZE"
+        const val SNOOZE_MINUTES = 5L
+
+        fun intent(context: Context, alertId: Long, action: String) =
+            Intent(context, WorkAlertService::class.java).setAction(action).putExtra(EXTRA_ALERT_ID, alertId)
     }
 }

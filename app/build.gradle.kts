@@ -13,8 +13,8 @@ android {
         applicationId = "com.salva.fomo"
         minSdk = 26 // Android 8.0 — required for notification channels & modern SMS broadcast behavior
         targetSdk = 36
-        versionCode = 6
-        versionName = "3.0.2"
+        versionCode = 7
+        versionName = "3.0.3"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
